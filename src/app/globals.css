@@ -1,28 +1,110 @@
-/* Purpose: Provides the shared color and typography defaults for the application. */
+/* Purpose: Defines the workspace's shared light and dark design tokens and control styles. */
 
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light dark;
+  --studio-canvas: light-dark(#f7f8fa, #101114);
+  --studio-sidebar: light-dark(#f0f1f4, #16171b);
+  --studio-panel: light-dark(#fff, #1c1e24);
+  --studio-raised: light-dark(#fff, #22242b);
+  --studio-hover: light-dark(#edeef2, #282b33);
+  --studio-editor: light-dark(#fafbfc, #17181d);
+  --studio-line: light-dark(#e1e3e8, #2c2f36);
+  --studio-control: light-dark(#d3d6df, #3b3e49);
+  --studio-ink: light-dark(#18181b, #f4f4f5);
+  --studio-secondary: light-dark(#52525b, #a1a1aa);
+  --studio-muted: light-dark(#656570, #9696a2);
+  --studio-accent: light-dark(#4f46e5, #6366f1);
+  --studio-action: light-dark(#4f46e5, #5659db);
+  --studio-accent-hover: light-dark(#4338ca, #4f46e5);
+  --studio-accent-ink: light-dark(#4338ca, #a5b4fc);
+  --studio-focus: light-dark(#2563eb, #3b82f6);
+  --studio-active: light-dark(#e8e8ff, #2a2a48);
+  --studio-positive: light-dark(#136447, #6ee7b7);
+  --studio-positive-bg: light-dark(#e9f6ee, #203b31);
+  --studio-negative: light-dark(#a52a3c, #fda4af);
+  --studio-negative-bg: light-dark(#fbedef, #3c262e);
+  --studio-warning: light-dark(#85510b, #fcd38a);
+  --studio-warning-bg: light-dark(#fff4df, #3d3323);
+  --studio-info: light-dark(#254da5, #92b8ff);
+  --studio-purple: light-dark(#6e369a, #d7a7ff);
+  --studio-teal: light-dark(#0b696e, #75ddd3);
 }
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: system-ui, sans-serif;
-  --font-mono: ui-monospace, Consolas, monospace;
+  --color-background: var(--studio-canvas);
+  --color-foreground: var(--studio-ink);
+  --color-sidebar: var(--studio-sidebar);
+  --color-panel: var(--studio-panel);
+  --color-raised: var(--studio-raised);
+  --color-hover: var(--studio-hover);
+  --color-editor: var(--studio-editor);
+  --color-line: var(--studio-line);
+  --color-control: var(--studio-control);
+  --color-secondary: var(--studio-secondary);
+  --color-muted: var(--studio-muted);
+  --color-accent: var(--studio-accent);
+  --color-action: var(--studio-action);
+  --color-accent-hover: var(--studio-accent-hover);
+  --color-accent-ink: var(--studio-accent-ink);
+  --color-focus: var(--studio-focus);
+  --color-active: var(--studio-active);
+  --color-positive: var(--studio-positive);
+  --color-positive-bg: var(--studio-positive-bg);
+  --color-negative: var(--studio-negative);
+  --color-negative-bg: var(--studio-negative-bg);
+  --color-warning: var(--studio-warning);
+  --color-warning-bg: var(--studio-warning-bg);
+  --color-info: var(--studio-info);
+  --font-sans: var(--font-geist-sans, system-ui), sans-serif;
+  --font-mono: var(--font-geist-mono, Consolas), monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+body { @apply bg-background font-sans text-[13px] text-foreground; }
+:where(button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 1px solid var(--studio-focus);
+  outline-offset: -1px;
+}
+.studio-control:focus-visible {
+  border-color: var(--studio-focus);
+  outline: none;
+}
+.studio-panel-resize:focus-visible { outline: none; }
+@media (forced-colors: active) {
+  .studio-control:focus-visible { outline: 1px solid Highlight; }
+}
+input[type="number"] { appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+
+@layer components {
+  .studio-control {
+    @apply min-h-8 min-w-0 rounded-md border border-control bg-panel px-2.5 py-1 text-[13px] text-foreground placeholder:text-muted disabled:opacity-60;
+  }
+  .studio-button, .studio-primary, .studio-quiet {
+    @apply inline-flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2.5 py-1 text-[13px] font-medium disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .studio-button { @apply border-control bg-panel text-foreground enabled:hover:bg-hover; }
+  .studio-quiet { @apply border-transparent text-secondary enabled:hover:bg-hover enabled:hover:text-foreground; }
+  .studio-primary { @apply border-transparent bg-action text-white enabled:hover:bg-accent-hover; }
+  .studio-check { @apply size-3.5 shrink-0 accent-accent; }
+  .studio-code {
+    @apply max-h-112 min-w-0 overflow-auto overscroll-contain rounded-md border border-line bg-editor p-3 font-mono text-[13px] leading-[1.65] whitespace-pre;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: system-ui, sans-serif;
+.studio-method[data-method="GET"] { color: var(--studio-positive); }
+.studio-method[data-method="POST"] { color: var(--studio-warning); }
+.studio-method[data-method="PUT"] { color: var(--studio-info); }
+.studio-method[data-method="PATCH"] { color: var(--studio-purple); }
+.studio-method[data-method="DELETE"] { color: var(--studio-negative); }
+.studio-method[data-method="HEAD"] { color: var(--studio-teal); }
+.studio-method[data-method="OPTIONS"] { @apply text-secondary; }
+
+@media (width >= 64rem) {
+  [data-split-panels] { grid-template-columns: minmax(0, calc(var(--request-width) - 6px)) 12px minmax(0, 1fr); }
 }

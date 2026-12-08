@@ -3,6 +3,7 @@
  */
 
 import { executeRequest } from "@/engine/executor/requestExecutor";
+import { playgroundRedactor } from "@/features/playground/playground-output-redaction";
 import { playgroundJson, readPlaygroundJson, validatePlaygroundRequest } from "@/features/playground/playground-server";
 
 export async function POST(request: Request): Promise<Response> {
@@ -14,5 +15,5 @@ export async function POST(request: Request): Promise<Response> {
 
   const result = await executeRequest(config.value);
   const status = { response: 200, "invalid-request": 400, "network-error": 502, timeout: 504 }[result.kind];
-  return playgroundJson(result, status);
+  return playgroundJson(result.kind === "response" ? playgroundRedactor([config.value]).response(result) : result, status);
 }

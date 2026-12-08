@@ -29,3 +29,12 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 17. Keep the development workflow focused: Build → Understand → Test → Explain → Next feature.
 18. Never leave temporary background processes running after verification. I will manually manage long-running development servers through the VS Code integrated terminal.
 
+## Workspace UI
+
+- Use the semantic Tailwind colors in `src/app/globals.css` and verify new controls in Light, Dark and System. System follows the operating system and is the initial preference. Theme selection is the only value stored in browser local storage.
+- Reuse the compact controls and code views in `src/features/playground/workspace-*.tsx`. Keep keyboard focus visible. Contain wide API data inside its editor or preview and preserve number-input scroll protections.
+- Keep a single request draft and toolbar for Request, Tests and Regression. Keep tool panels mounted during navigation. Preserve credential masking and let application state clear results when the underlying configuration changes.
+- Keep request generation rules separate from response assertions. Reuse the assertion editor and engine in both workspaces. Check the sandbox and schema policies before execution and redact returned results.
+- Run `npm test` for the local Vitest checkpoint or `npm run test:watch` during development. Use stubbed fetch responses for permanent tests and the local sandbox for live workflow verification.
+- Keep Prisma and database credentials server-side. Mock database delegates in Vitest, and apply or verify workspace migrations only on a developer-designated Neon development branch.
+

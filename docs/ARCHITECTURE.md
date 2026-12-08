@@ -1,6 +1,6 @@
 # AI API Testing Studio — System Architecture
 
-> **Status:** Architecture scaffolding complete; application features and core engine implementation are **planned / pending**.
+> **Status:** The local testing engine, Playground, and persistent workspace are implemented. Platform accounts and historical run persistence are planned.
 > Nothing in this document claims runtime feature implementation unless explicitly marked as **Implemented**.
 
 ---
@@ -16,13 +16,13 @@
 | Next.js App Router, TypeScript & Tailwind setup | **Implemented** | Initialized and verified working (`src/app/page.tsx`, `layout.tsx`, `globals.css`). |
 | Master project context (`PROJECT_CONTEXT.md`) | **Implemented** | Agreed product scope and engineering constraints. |
 | Directory & module scaffolding | **Implemented** | Placeholder `.ts` modules and `.gitkeep` directory markers created. |
-| Core testing engine (`src/engine`) | **Planned** | Placeholder files only; no execution or assertion logic yet. |
-| Application services & PostgreSQL/Prisma | **Planned** | Service placeholders created; schema and database setup deferred. |
-| Web UI pages & Route Handlers (`src/app`) | **Planned** | Route directories reserved; Next.js route/page files deferred. |
+| Core testing engine (`src/engine`) | **Implemented for local development** | HTTP execution, assertions, deterministic generation, individual and suite runs, chains, and regression comparison. |
+| Application services & PostgreSQL/Prisma | **Local workspace implemented** | Neon setup and Prisma migration are available. Projects, collections, and saved requests use database-backed services. |
+| Web UI pages & Route Handlers (`src/app`) | **Local Playground implemented** | API Workspace with Request, Tests and Regression tabs, plus OpenAPI Import and Chained Testing. Routes are development-only. |
 | AI assistance (`src/ai`) | **Planned** | Optional enhancement placeholders only; provider not finalized. |
 | Local CLI & GitHub Actions (`cli`, `.github/workflows`) | **Planned** | CLI placeholders created; workflow YAML deferred. |
-| Automated tests (`tests`) & Vitest config | **Planned** | Test directories reserved; test suites and Vitest setup deferred. |
-| Development sandbox API (`sandbox`) | **Planned** | Placeholder files created; deliberately buggy API pending next step. |
+| Automated tests (`tests`) & Vitest config | **Implemented** | Node-based unit and route integration tests run with `npm test` and require no server. |
+| Development sandbox API (`sandbox`) | **Implemented** | Express loopback fixtures for registration, authentication, workflows, and regression comparison. |
 
 ---
 
@@ -50,6 +50,67 @@ Target REST APIs
 - The **Independent Core Testing Engine** (`src/engine`) is the component that actually constructs and executes HTTP requests against **Target REST APIs**, evaluates assertions, validates schemas, runs chained workflows, generates rule-based tests, compares regressions, and produces structured results.
 - The **Next.js Web Application** (via Route Handlers and Application Services) and the **Local CLI / GitHub Actions** are **entry points** into that shared core engine. Neither entry point duplicates testing logic.
 - **PostgreSQL (via Prisma)** and **AI functionality (`src/ai`)** are supporting application modules for persistence, user management, and optional developer assistance — **not** mandatory dependencies of the core testing engine.
+
+### Local Playground
+
+The Playground owns the request draft and uses one persistent toolbar for Request, Tests and Regression. The shell keeps tool panels mounted while navigating so drafts and results persist. Applying an OpenAPI operation switches to Request and initializes the test rules. Generated tests are scoped to their input configuration, and a trusted regression baseline is tied to a fingerprint of its request and stored with the redacted response in page memory.
+
+On desktop, the workspace uses the available viewport height. Editors, response previews, test lists, and chain steps and results scroll inside their own panels. Narrow layouts stack panels and use page scrolling.
+
+**Add to Chain** uses the same validated request draft as **Send**. The chain editor copies it into a new step, keeps existing steps, and requires an expected status before execution. Step timeouts remain subject to the chain's total timeout. The OpenAPI file picker and drop zone share one import path, and replacing or removing a file cancels any pending import for that file.
+
+Workspace components share semantic Tailwind tokens, compact controls, accessible dropdowns, and redacted code previews. CodeMirror provides JSON editing, Lucide supplies icons, and the bundled Geist fonts are served locally. CSS follows the OS color scheme initially. A small script applies explicit Light or Dark preferences before paint, and the Theme menu persists only the selected mode in browser storage. Switching themes does not rebuild editors or state.
+
+Request validation rules describe request mutations. Response assertions are explicit expectations checked by the same engine for standalone tests and chain steps. The UI reuses one assertion editor and result display. An explicit opt-in attaches response expectations to the unmodified generated sample without attaching them to mutated requests. The route boundary applies size and JSON Schema policies before the test definition validator compiles schemas with Ajv. Displayed outcomes are redacted.
+
+The Raw response view displays captured text as-is and serializes captured JSON compactly. Exact wire bytes are unavailable through the current redacted response contract.
+
+The Next.js handlers validate and redact data at the web boundary. Execution is development-only, locked to the sandbox origin, and captures redirect responses. Suites and chains have bounded size, chains validate each resolved target, and comparisons enforce snapshot size and depth limits. The engine stays independent of persistence, browser navigation, and the Playground origin policy.
+
+### Persistent workspace
+
+The sidebar uses the workspace routes to read a hierarchy and open saved requests. The shared request editor owns the unsaved draft. Save sends a scrubbed representation to a Route Handler, which checks the request and calls a service. The service scopes the Prisma operation by project and collection, and Prisma connects through the Neon adapter. Reads return a scrubbed definition that can be loaded without execution.
+
+```mermaid
+erDiagram
+  USER o|--o{ PROJECT : owns
+  PROJECT ||--o{ COLLECTION : groups
+  COLLECTION ||--o{ SAVED_REQUEST : contains
+  PROJECT ||--o{ ENVIRONMENT : defines
+  PROJECT ||--o{ TEST_SUITE : groups
+  TEST_SUITE ||--o{ TEST_CASE : orders
+  PROJECT ||--o{ WORKFLOW : groups
+  WORKFLOW ||--o{ WORKFLOW_STEP : orders
+  SAVED_REQUEST o|--o{ TEST_CASE : references
+  SAVED_REQUEST o|--o{ WORKFLOW_STEP : references
+  SAVED_REQUEST ||--o{ REGRESSION_BASELINE : anchors
+  PROJECT ||--o{ TEST_RUN : records
+  ENVIRONMENT o|--o{ TEST_RUN : configures
+  TEST_SUITE o|--o{ TEST_RUN : runs
+  WORKFLOW o|--o{ TEST_RUN : runs
+  TEST_RUN ||--o{ TEST_RESULT : contains
+  TEST_CASE o|--o{ TEST_RESULT : identifies
+  WORKFLOW_STEP o|--o{ TEST_RESULT : identifies
+```
+
+| Model | Responsibility |
+|---|---|
+| User | Future account identity and optional project owner. A referenced user cannot be deleted until projects are reassigned or removed. |
+| Project | Workspace root, with name and description. Local routes expose only ownerless projects. |
+| Collection | Groups saved requests under one project. |
+| SavedRequest | Stores indexed relational identity and scalar method, URL and timeout. JSONB preserves ordered headers and query rows, the arbitrary JSON body, and Auth metadata. |
+| Environment | Future named configuration within one project. JSONB is intended for variable data or secret references. |
+| TestSuite | Future grouping and execution history for ordered test cases in a project. |
+| TestCase | Future ordered case with a JSONB engine-shaped definition and optional link to a saved request. |
+| Workflow | Future project-owned chain with a total timeout. |
+| WorkflowStep | Future ordered step. JSONB holds a request template, typed assertions and extraction rules. |
+| RegressionBaseline | Future redacted snapshot per request and fingerprint. Response body shape and headers fit JSONB. |
+| TestRun | Future history for a project's setup and timestamps, with optional suite, workflow and environment links. |
+| TestResult | Future ordered outcome per run, with relational status and duration. JSONB holds response and assertion detail of variable shape. |
+
+UUID keys and foreign keys enforce parentage. Indexes support navigation and future history, with unique order constraints for cases, steps and results. Cascades remove project and collection subtrees. Nullable definition links detach on deletion so future run details can retain their context. Future services will enforce project scope when assigning links to suites, workflows, environments and saved requests. Only projects, collections and saved requests have CRUD in this phase.
+
+See [database setup and verification](DATABASE.md) for environment variables, migration commands, and the development boundary.
 
 ---
 
@@ -214,7 +275,7 @@ api-testing-studio/
 ├── package-lock.json
 ├── tsconfig.json
 ├── next.config.ts
-└── vitest.config.ts
+└── vitest.config.mts
 ```
 
 ### 5.2 Current Physically Created Structure
@@ -374,15 +435,9 @@ The following planned files were **intentionally omitted** during scaffolding be
 - **Dashboard group:** `src/app/(dashboard)/layout.tsx`, `src/app/(dashboard)/dashboard/page.tsx`, `src/app/(dashboard)/projects/page.tsx`, `src/app/(dashboard)/projects/[projectId]/page.tsx`, `src/app/(dashboard)/collections/[collectionId]/page.tsx`, `src/app/(dashboard)/endpoints/[endpointId]/page.tsx`, `src/app/(dashboard)/test-suites/page.tsx`, `src/app/(dashboard)/test-suites/[suiteId]/page.tsx`, `src/app/(dashboard)/workflows/page.tsx`, `src/app/(dashboard)/workflows/[workflowId]/page.tsx`, `src/app/(dashboard)/environments/page.tsx`, `src/app/(dashboard)/history/page.tsx`, `src/app/(dashboard)/reports/[runId]/page.tsx`, `src/app/(dashboard)/regressions/page.tsx`, `src/app/(dashboard)/integrations/page.tsx`, `src/app/(dashboard)/settings/page.tsx`.
 - **Backend Route Handlers (`src/app/api/`):** See [`API_REFERENCE.md`](./API_REFERENCE.md) for the complete list of deferred `route.ts` endpoints (including provider-specific `src/app/api/auth/*` routes).
 
-### 8.2 Deferred Tests, Database, CI/CD & Tooling Configs
+### 8.2 Deferred CI/CD & Tooling Configs
 
-- `tests/unit/executor.test.ts`: Unit tests for HTTP request builder, executor, and response parser.
-- `tests/unit/assertions.test.ts`: Unit tests for status, body, type, required field, schema, and response-time assertions.
-- `tests/unit/generator.test.ts`: Unit tests for rule-based positive, negative, boundary, auth, permission, and OpenAPI test generation.
-- `tests/unit/chaining.test.ts`: Unit tests for sequential workflow execution, variable extraction, and substitution.
-- `tests/unit/regression.test.ts`: Unit tests for run comparison and regression/recovery detection.
-- `vitest.config.ts`: Vitest test runner configuration (deferred until Vitest is installed).
-- `prisma/schema.prisma` & `prisma/migrations/*`: PostgreSQL relational schema and generated migrations (deferred until persistence phase).
+Vitest configuration is active in `vitest.config.mts`. Unit tests in `tests/unit/` cover the executor, validators, test and suite runners, assertions, generator, chaining, and regression comparison. Integration tests in `tests/integration/` call the actual route handlers with mocked outbound fetch and cover OpenAPI mapping, schema outcomes, sandbox constraints, redirect handling, and redaction. Run `npm test` once or `npm run test:watch` for development. These tests do not require a server or network access.
 - `.github/workflows/ci.yml`: Active GitHub Actions CI workflow (deferred until tests and CLI runner are ready).
 - `Dockerfile`, `docker-compose.yml`, `.dockerignore`: Containerization files (deferred until database and deployment setup).
 
@@ -395,7 +450,7 @@ The following design choices are deliberately left open until their respective i
 1. **AI Provider & Model:** Gemini or another suitable LLM provider; exact SDK and model selection not finalized.
 2. **Authentication Library & Routes:** Exact auth strategy/library and provider-specific routes under `src/app/api/auth/` not finalized.
 3. **Secret Storage Mechanism:** Exact key-management and encryption details for stored user API credentials not finalized.
-4. **Database Schema & Snapshots:** Exact Prisma models, indexes, cascade rules, and test-definition snapshotting strategy for historical runs not finalized.
+4. **Historical snapshots:** Finalize response retention, snapshot contents, and authorization before enabling history persistence.
 5. **Report Export Formats:** JSON, CSV, and PDF have been discussed; exact initial export set is not locked.
 6. **CLI Packaging & Sync Strategy:** Exact CLI command flags, config file format, and optional dashboard result-sync behavior remain to be designed.
 7. **Deployment Provider:** Target hosting platform not finalized.

@@ -1,0 +1,146 @@
+/** Purpose: Edits JSON and displays redacted code with consistent formatting and copy controls. */
+
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { json } from "@codemirror/lang-json";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
+import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
+import { tags } from "@lezer/highlight";
+import { Check, Copy, ListTree } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "./workspace-controls";
+import styles from "./workspace-code.module.css";
+
+const tokens = {
+  property: "var(--studio-info)", string: "var(--studio-positive)",
+  number: "var(--studio-warning)", literal: "var(--studio-purple)",
+};
+const highlight = HighlightStyle.define([
+  { tag: tags.propertyName, color: tokens.property },
+  { tag: tags.string, color: tokens.string },
+  { tag: tags.number, color: tokens.number },
+  { tag: [tags.bool, tags.null], color: tokens.literal },
+  { tag: tags.punctuation, color: "var(--studio-secondary)" },
+]);
+const editorStyle = EditorView.theme({
+  "&": { color: "var(--studio-ink)", backgroundColor: "var(--studio-editor)", fontSize: "13px" },
+  "&.cm-focused, .cm-content:focus-visible": { outline: "none" },
+  ".cm-scroller": { height: "var(--editor-height, 17.5rem)", minHeight: 0, overflow: "auto", fontFamily: "var(--font-geist-mono, Consolas), monospace", lineHeight: "1.65" },
+  // CodeMirror already offsets the line numbers using the content padding.
+  ".cm-content": { paddingBlock: "10px", paddingInline: "4px" },
+  ".cm-cursor": { borderLeftColor: "var(--studio-ink)", borderLeftWidth: "2px", marginLeft: "-1px" },
+  "& .cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+    backgroundColor: "color-mix(in srgb, var(--studio-accent) 25%, transparent)",
+  },
+  ".cm-gutters": { color: "var(--studio-muted)", backgroundColor: "var(--studio-editor)", borderColor: "var(--studio-line)" },
+  ".cm-lineNumbers .cm-gutterElement": { padding: "0 9px" },
+});
+const externalChange = Annotation.define<boolean>();
+
+export function CopyButton({ text, label = "Copy", disabled }: { text: string; label?: string; disabled?: boolean }) {
+  const [feedback, setFeedback] = useState<{ text: string; copied: boolean }>();
+  const result = feedback?.text === text ? feedback : undefined;
+  return <Button variant="quiet" disabled={disabled} title={label} onClick={async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setFeedback({ text, copied: true });
+    } catch { setFeedback({ text, copied: false }); }
+  }}>
+    {result?.copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+    <span aria-live="polite">{result ? result.copied ? "Copied" : "Copy unavailable" : label}</span>
+  </Button>;
+}
+
+export function parseJson(text: string): unknown {
+  return JSON.parse(text, (_key, value: unknown) => {
+    if (typeof value === "number" && !Number.isFinite(value)) throw new Error("JSON numbers must be finite.");
+    return value;
+  });
+}
+
+export function JsonEditor({ value, onChange, label, disabled = false, compact = false, fill = false }: {
+  value: string; onChange: (value: string) => void; label: string; disabled?: boolean; compact?: boolean; fill?: boolean;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const readOnly = useRef(new Compartment());
+  const initial = useRef({ value, disabled, label });
+  const updateValue = useRef(onChange);
+  useEffect(() => { updateValue.current = onChange; }, [onChange]);
+  useEffect(() => {
+    if (!host.current) return;
+    const start = initial.current;
+    const editor = new EditorView({
+      doc: start.value,
+      parent: host.current,
+      extensions: [lineNumbers(), history(), keymap.of([...defaultKeymap, ...historyKeymap]), json(),
+        syntaxHighlighting(highlight), drawSelection({ cursorBlinkRate: 0, drawRangeCursor: false }),
+        editorStyle, EditorView.contentAttributes.of({ "aria-label": start.label, spellcheck: "false" }),
+        readOnly.current.of([EditorState.readOnly.of(start.disabled), EditorView.editable.of(!start.disabled)]),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(externalChange))) {
+            updateValue.current(update.state.doc.toString());
+          }
+        })],
+    });
+    view.current = editor;
+    return () => { view.current = null; editor.destroy(); };
+  }, []);
+  useEffect(() => {
+    const editor = view.current;
+    if (editor && editor.state.doc.toString() !== value) {
+      editor.dispatch({
+        changes: { from: 0, to: editor.state.doc.length, insert: value },
+        annotations: [externalChange.of(true), Transaction.addToHistory.of(false)],
+      });
+    }
+  }, [value]);
+  useEffect(() => {
+    view.current?.dispatch({ effects: readOnly.current.reconfigure([EditorState.readOnly.of(disabled), EditorView.editable.of(!disabled)]) });
+  }, [disabled]);
+
+  let formatted: string | undefined;
+  let invalid = false;
+  if (value.trim()) {
+    try { formatted = JSON.stringify(parseJson(value), null, 2); }
+    catch { invalid = true; }
+  }
+
+  return <div className={`${styles.editor} min-w-0 ${compact ? "overflow-clip rounded-md border border-line" : ""} ${fill ? "lg:flex lg:min-h-0 lg:flex-1 lg:flex-col" : ""}`}>
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b border-line px-2 py-1">
+      <span className={`${styles.label} px-1 text-xs font-medium text-secondary`}>{label}</span>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button variant="quiet" disabled={disabled || formatted === undefined} onClick={() => {
+          const editor = view.current;
+          if (editor && formatted !== undefined) editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: formatted } });
+        }}><ListTree size={14} aria-hidden="true" /> Format</Button>
+        <CopyButton text={value} disabled={!value || disabled} />
+      </div>
+    </div>
+    <div ref={host} className={`min-w-0 ${compact ? "[--editor-height:9rem]" : ""} ${fill
+      ? "lg:min-h-0 lg:flex-1 lg:[--editor-height:auto] lg:[&>.cm-editor]:h-full" : ""}`} />
+    {invalid && !disabled && <p role="status" className="border-t border-line px-3 py-2 text-xs text-negative">Enter valid JSON with finite numbers.</p>}
+  </div>;
+}
+
+function colorize(text: string) {
+  const parts = [];
+  let previous = 0;
+  const pattern = /("(?:\\.|[^"\\])*")(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  for (const match of text.matchAll(pattern)) {
+    parts.push(text.slice(previous, match.index));
+    const token = match[1] ? match[2] ? "property" : "string" : /^[a-z]/.test(match[0]) ? "literal" : "number";
+    parts.push(<span key={match.index} style={{ color: tokens[token] }}>{match[1] ?? match[0]}</span>);
+    if (match[2]) parts.push(match[2]);
+    previous = match.index + match[0].length;
+  }
+  parts.push(text.slice(previous));
+  return parts;
+}
+
+export function CodeViewer({ text, json = false, className = "", label = "Code preview" }: {
+  text: string; json?: boolean; className?: string; label?: string;
+}) {
+  const display = useMemo(() => json && text.length < 64 * 1024 ? colorize(text) : text, [text, json]);
+  return <pre tabIndex={0} aria-label={label} className={`studio-code ${className}`}>{display}</pre>;
+}

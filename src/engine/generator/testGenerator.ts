@@ -4,22 +4,29 @@
 
 import type { HttpRequest } from "../types/request.types";
 import type { TestCase } from "../types/test.types";
+import { authCases, type AuthTestRules } from "./authTests";
 import { boundaryTests } from "./boundaryTests";
 import { emptyValueTest } from "./emptyValueTests";
 import type { FieldRules } from "./generator.types";
 import { invalidFormatTest } from "./invalidFormatTests";
 import { invalidTypeTest } from "./invalidTypeTests";
 import { missingFieldTest } from "./missingFieldTests";
+import { permissionCases } from "./permissionTests";
 import { generatePositiveTest } from "./positiveTests";
 
 export type { FieldRules } from "./generator.types";
+export type { AuthTestRules } from "./authTests";
 
 export function generateTests(
   request: HttpRequest,
   validStatus: number,
   fieldRules: Readonly<Record<string, FieldRules>>,
+  authRules?: AuthTestRules,
 ): TestCase[] {
-  const tests = [generatePositiveTest(request, validStatus)];
+  const positive = generatePositiveTest(request, validStatus);
+  if (request.auth) positive.name = "Valid credentials";
+  const tests = [positive];
+  if (authRules) tests.push(...authCases(request, authRules), ...permissionCases(request, authRules.insufficient));
   const { body, ...requestConfig } = request;
   if (body === null || typeof body !== "object" || Array.isArray(body)) return tests;
 

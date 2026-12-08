@@ -3,23 +3,24 @@
  */
 
 import type { HttpRequest, JsonValue } from "../types/request.types";
-import type { RequestExecutionResult } from "../types/response.types";
+import type { HttpResponse, RequestExecutionResult } from "../types/response.types";
+import { applyRequestAuth } from "./requestAuth";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
-function parseResponseBody(text: string, contentType: string | null): JsonValue {
+function parseResponseBody(text: string, contentType: string | null): Pick<HttpResponse, "body" | "bodyFormat"> {
   const mediaType = contentType?.split(";", 1)[0].trim().toLowerCase();
 
   if (mediaType === "application/json" || mediaType?.endsWith("+json")) {
     try {
-      return JSON.parse(text) as JsonValue;
+      return { body: JSON.parse(text) as JsonValue, bodyFormat: "json" };
     } catch {
       // Keep the original body when an API labels malformed data as JSON.
     }
   }
 
-  return text;
+  return { body: text, bodyFormat: "text" };
 }
 
 export async function executeRequest(request: HttpRequest): Promise<RequestExecutionResult> {
@@ -46,7 +47,8 @@ export async function executeRequest(request: HttpRequest): Promise<RequestExecu
       }
     }
 
-    outboundRequest = new Request(request.url, { method: request.method, headers, body });
+    const url = applyRequestAuth(request, headers);
+    outboundRequest = new Request(url, { method: request.method, headers, body });
   } catch {
     return {
       kind: "invalid-request",
@@ -67,7 +69,7 @@ export async function executeRequest(request: HttpRequest): Promise<RequestExecu
       kind: "response",
       statusCode: response.status,
       headers: Array.from(response.headers),
-      body,
+      ...body,
       durationMs: performance.now() - startTime,
     };
   } catch {

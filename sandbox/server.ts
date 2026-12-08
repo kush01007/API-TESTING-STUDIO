@@ -4,6 +4,9 @@
 
 import express, { type ErrorRequestHandler } from "express";
 import { handleRegister } from "./routes/auth";
+import { authenticateOrders, listAdminOrders, requireOrdersAdmin } from "./routes/orders";
+import { authenticateWorkflow, createOrder, getOrder, listProducts, login } from "./routes/workflow";
+import { getRegressionProduct, setRegressionVersion } from "./routes/regression";
 
 const HOST = "127.0.0.1";
 const PORT = 4000;
@@ -34,6 +37,13 @@ const handleJsonError: ErrorRequestHandler = (error: unknown, _req, res, next) =
 };
 
 app.post("/api/register", parseJson, handleJsonError, handleRegister);
+app.get("/api/admin/orders", authenticateOrders, requireOrdersAdmin, listAdminOrders);
+app.post("/api/login", parseJson, handleJsonError, login);
+app.get("/api/products", listProducts);
+app.post("/api/orders", authenticateWorkflow, parseJson, handleJsonError, createOrder);
+app.get("/api/orders/:id", authenticateWorkflow, getOrder);
+app.get("/api/regression/product", getRegressionProduct);
+app.post("/api/regression/version", parseJson, handleJsonError, setRegressionVersion);
 
 app.use((_req, res) => {
   res.status(404).json({ message: "Route not found" });

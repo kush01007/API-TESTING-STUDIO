@@ -182,6 +182,7 @@ The agreed scope is GitHub Actions compatibility and a documented workflow, not 
 | AI report summaries | Summarize detailed test reports in developer-friendly language. |
 | Natural language test creation | Convert plain-language testing instructions into structured test definitions. |
 | Testing-focused AI chatbot | Discuss API testing, failures, test design and available project context. |
+| AI-powered API Source Code Import | In a future AI phase, analyze pasted API source code as text and suggest editable request and test configuration. The importer must never execute the pasted code. |
 
 **AI rules:** AI must not decide pass/fail, invent bugs, claim certainty without evidence or execute unvalidated generated definitions. AI must be optional, handle provider failure gracefully and receive only appropriate, sanitized context. The chatbot is part of the testing workflow, not a generic ChatGPT clone.
 
@@ -216,6 +217,7 @@ Do not add more major features without explicitly revisiting scope. This is not 
 | Node.js | Runtime for server-side engine and local CLI. |
 | Native fetch | Execute outbound HTTP requests. |
 | PostgreSQL | Relational persistence for users, projects, endpoints, tests and runs. |
+| Neon | Hosted PostgreSQL for the development workspace. |
 | Prisma | Database access, schema and migrations. |
 | Zod | Runtime validation of application inputs and structured definitions. |
 | Ajv | JSON Schema validation. |
@@ -258,9 +260,9 @@ Core engine responsibilities: request executor, assertion evaluation, schema val
 
 The target API can be written in Node.js, Next.js, Java/Spring Boot, Python/FastAPI/Django, PHP/Laravel, Go, ASP.NET or any other HTTP-capable stack. The platform tests the HTTP contract, not the implementation language.
 
-### Conceptual data model (not a finalized database schema)
+### Workspace data model
 
-User → Project → Collection → Endpoint → Test definitions. Test suites and execution runs group tests; individual results belong to runs and refer to test definitions. Environments and credentials are scoped to appropriate users/projects. Final relationships, constraints, snapshots and schema design will be decided before persistence implementation.
+User → Project → Collection → SavedRequest is implemented in the Prisma schema. Projects, collections and saved requests have local CRUD. The schema includes future environment, suite, workflow, baseline and run relationships. See the [model diagram and relationships](docs/ARCHITECTURE.md#persistent-workspace) and the [Neon setup](docs/DATABASE.md).
 
 ### Folder structure
 
@@ -298,6 +300,8 @@ The interface should feel like a professional developer tool: functional layout,
 
 Likely screens: Dashboard, Projects, Collections, Endpoint Editor, Test Builder, Test Execution, Test Results, Failure Details, Regression Comparison, AI Assistant and Settings. The exact screen layout, name, logo, colors and design system remain undecided.
 
+The Playground shares one request toolbar across the Request, Tests and Regression tabs. OpenAPI Import and Chained Testing have dedicated workspaces. Light, Dark and System use the same semantic design tokens. System is the initial preference, and an explicit choice is stored in the browser. Drafts, credentials and results stay in page memory across navigation and theme changes. The workspace constrains response previews, guards against wheel changes to number fields, and hides native numeric arrows.
+
 ## 11. Development and Codex rules
 
 - Build → Understand → Test → Explain → Next feature.
@@ -311,7 +315,7 @@ Likely screens: Dashboard, Projects, Collections, Endpoint Editor, Test Builder,
 
 ## 12. Current status and next action
 
-As of 1 December 2026 (IST):
+As of 9 December 2026 (IST):
 
 | Item | Status |
 |---|---|
@@ -320,14 +324,21 @@ As of 1 December 2026 (IST):
 | Next.js project initialization | Completed |
 | TypeScript, App Router, Tailwind and `src/` setup | Selected during setup |
 | Cache Components | Disabled for initial development |
-| Development server | Running, confirmed by developer |
+| Local development | Next.js Playground and Express sandbox verified together |
 | Separate Express backend | Not planned |
-| Detailed architecture and folder structure | Pending |
-| Core testing engine and sandbox API | Not implemented yet |
-| Database, CLI, CI/CD and AI features | Not implemented yet |
-| Custom UI and branding | Pending |
+| Detailed architecture and folder structure | Documented in [Architecture](docs/ARCHITECTURE.md) |
+| Core testing engine | Request execution, assertions, deterministic generation, individual and suite runs, chains, and regression comparison verified |
+| Playground | Manual requests, request generation, six response assertion types, OpenAPI prefill, chaining, and regression comparison |
+| Automated verification | Vitest unit and route integration checks cover execution, validation, assertion results, generation, chains, OpenAPI, regression, and sandbox policies |
+| PostgreSQL persistence | Development-only projects, collections and saved requests implemented with Prisma and Neon configuration |
+| Platform accounts, full workflow and test history persistence, CLI, CI/CD and AI features | Planned |
+| Final UI and branding | Pending |
 
-**Immediate next action:** finalize the practical architecture and folder structure for the independent engine, then create the smallest local test API and execute the first deterministic PASS/FAIL test in the terminal. Do not start with a large dashboard or database setup.
+The current execution routes run in development mode and target the loopback sandbox, capturing redirect responses. Raw credentials, imported configurations, test results, chains and trusted baselines stay temporary. The database stores saved request definitions with credential fields scrubbed. OpenAPI supports a subset of schema constraints and requires users to set ambiguous expected statuses. See the [API reference](docs/API_REFERENCE.md) for limits and supported options.
+
+Run `npm test` for the complete test suite or `npm run test:watch` while developing. Response expectations are set explicitly. A snapshot from the current API does not become a response assertion.
+
+The next persistence checkpoint is applying the migration and verifying records against a configured Neon development branch. The testing engine stays independent of the storage layer.
 
 ## 13. Definition of success
 

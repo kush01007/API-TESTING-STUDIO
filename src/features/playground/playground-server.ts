@@ -2,12 +2,52 @@
  * Purpose: Applies the same development and sandbox request checks to all playground routes.
  */
 
-import type { HttpRequest, JsonValue } from "@/engine/types/request.types";
+import type { HttpRequest, JsonValue, RequestAuth } from "@/engine/types/request.types";
 import { DEFAULT_TIMEOUT_MS, HTTP_METHODS, MAX_TIMEOUT_MS, SANDBOX_ORIGIN } from "./playground-config";
 
 const restrictedHeaders = new Set([
   "connection", "content-length", "expect", "host", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade",
 ]);
+
+function isRestrictedHeader(name: string) {
+  return restrictedHeaders.has(name) || name.startsWith("proxy-");
+}
+
+function validCredential(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 2048 && value.trim().length > 0 &&
+    Array.from(value).every((character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127);
+}
+
+export function validatePlaygroundAuth(input: unknown): Validation<RequestAuth> {
+  if (!isObject(input)) return invalid("Choose a supported authentication scheme.");
+  switch (input.type) {
+    case "bearer":
+      if (!validCredential(input.token) || !/^[!-~]+$/.test(input.token)) return invalid("Enter a Bearer token without spaces.");
+      return { ok: true, value: { type: "bearer", token: input.token } };
+    case "basic":
+      if (!validCredential(input.username) || input.username.includes(":") || !validCredential(input.password)) {
+        return invalid("Enter a Basic Auth username without a colon and a password.");
+      }
+      return { ok: true, value: { type: "basic", username: input.username, password: input.password } };
+    case "api-key": {
+      const { location, name, value } = input;
+      if ((location !== "header" && location !== "query") || !validCredential(name) || name.length > 128 || !validCredential(value)) {
+        return invalid("Enter an API key name, value, and a header or query location.");
+      }
+      if (location === "query") return { ok: true, value: { type: "api-key", location, name, value } };
+      const lower = name.toLowerCase();
+      if (isRestrictedHeader(lower)) return invalid("Choose an API key header that is not managed by the playground.");
+      try {
+        new Headers().set(name, value);
+      } catch {
+        return invalid("The API key header name or value is invalid.");
+      }
+      return { ok: true, value: { type: "api-key", location, name: lower, value } };
+    }
+    default:
+      return invalid("Choose a supported authentication scheme.");
+  }
+}
 
 export type Validation<T> = { ok: true; value: T } | { ok: false; message: string; status: number };
 
@@ -69,7 +109,7 @@ function hasFiniteNumbers(value: unknown): value is JsonValue {
 export function validatePlaygroundRequest(config: unknown): Validation<HttpRequest> {
   if (!isObject(config)) return invalid("The request configuration must be a JSON object.");
 
-  const { method, url, headers, body, timeoutMs = DEFAULT_TIMEOUT_MS } = config;
+  const { method, url, headers, body, auth, timeoutMs = DEFAULT_TIMEOUT_MS } = config;
   if (typeof method !== "string" || !HTTP_METHODS.some((allowed) => method === allowed)) {
     return invalid("Choose a supported HTTP method.");
   }
@@ -96,7 +136,7 @@ export function validatePlaygroundRequest(config: unknown): Validation<HttpReque
     if (!isObject(headers)) return invalid("Headers must be a JSON object with string values.");
     for (const [name, value] of Object.entries(headers)) {
       const lowerName = name.toLowerCase();
-      if (restrictedHeaders.has(lowerName) || lowerName.startsWith("proxy-")) {
+      if (isRestrictedHeader(lowerName)) {
         return invalid("Connection and request framing headers are managed by the playground.");
       }
       if (typeof value !== "string") return invalid("Header values must be strings.");
@@ -108,5 +148,18 @@ export function validatePlaygroundRequest(config: unknown): Validation<HttpReque
     }
   }
 
-  return { ok: true, value: { url: target.href, method, headers: Object.fromEntries(outgoingHeaders), body, timeoutMs } };
+  let checkedAuth: RequestAuth | undefined;
+  if (auth !== undefined) {
+    const checked = validatePlaygroundAuth(auth);
+    if (!checked.ok) return checked;
+    checkedAuth = checked.value;
+    const apiKey = checkedAuth.type === "api-key" ? checkedAuth : undefined;
+    if (outgoingHeaders.has("authorization") ||
+        (apiKey?.location === "header" && outgoingHeaders.has(apiKey.name)) ||
+        (apiKey?.location === "query" && target.searchParams.has(apiKey.name))) {
+      return invalid("Set the credential in the Auth section only. Remove the duplicate header or query parameter.");
+    }
+  }
+
+  return { ok: true, value: { url: target.href, method, headers: Object.fromEntries(outgoingHeaders), body, timeoutMs, auth: checkedAuth } };
 }

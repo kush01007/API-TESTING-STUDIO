@@ -1,0 +1,6 @@
+/* Purpose: Marks the focused JSON editor in its title. */
+
+.editor:focus-within .label {
+  color: var(--studio-accent-ink);
+  font-weight: 650;
+}

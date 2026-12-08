@@ -4,16 +4,18 @@
 
 import { runSuite } from "@/engine/runner/suiteRunner";
 import { runTest } from "@/engine/runner/testRunner";
+import { playgroundRedactor } from "@/features/playground/playground-output-redaction";
 import { isObject, playgroundJson, readPlaygroundJson, validatePlaygroundRequest } from "@/features/playground/playground-server";
 import { MAX_TEST_CONFIG_BYTES } from "@/features/playground/playground-test-config";
 import { preparePlaygroundTests } from "@/features/playground/playground-test-server";
+import { publicTestResult } from "@/features/playground/playground-test-result";
 
 export async function POST(request: Request): Promise<Response> {
   const input = await readPlaygroundJson(request, MAX_TEST_CONFIG_BYTES);
   if (!input.ok) return playgroundJson({ message: input.message }, input.status);
   if (!isObject(input.value)) return playgroundJson({ message: "The execution configuration must be a JSON object." }, 400);
 
-  // Regenerate from rules rather than accepting client-supplied requests or assertions for execution.
+  // Regenerate cases from validated request rules and the optional sample response expectations.
   const generated = preparePlaygroundTests(input.value.config);
   if (!generated.ok) return playgroundJson({ message: generated.message }, generated.status);
 
@@ -28,6 +30,8 @@ export async function POST(request: Request): Promise<Response> {
     test.request = checked.value;
   }
 
-  if (testId !== undefined) return playgroundJson({ result: await runTest(tests[0]) });
-  return playgroundJson(await runSuite(tests));
+  const redact = playgroundRedactor(generated.value.map((test) => test.request));
+  if (testId !== undefined) return playgroundJson({ result: publicTestResult(await runTest(tests[0]), redact) });
+  const suite = await runSuite(tests);
+  return playgroundJson({ ...suite, results: suite.results.map((result) => publicTestResult(result, redact)) });
 }

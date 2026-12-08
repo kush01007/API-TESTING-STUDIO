@@ -1,0 +1,2 @@
+# Purpose: Locks the workspace migration history to PostgreSQL.
+provider = "postgresql"

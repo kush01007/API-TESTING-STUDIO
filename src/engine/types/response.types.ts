@@ -9,6 +9,7 @@ export interface HttpResponse {
   statusCode: number;
   headers: [name: string, value: string][];
   body: JsonValue;
+  bodyFormat?: "json" | "text";
   durationMs: number;
 }
 

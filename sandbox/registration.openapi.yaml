@@ -1,0 +1,37 @@
+openapi: 3.1.0
+info:
+  title: Registration Sandbox
+  version: 1.0.0
+servers:
+  - url: http://127.0.0.1:4000
+paths:
+  /api/register:
+    post:
+      summary: Register a user
+      description: Documents the intended contract for local registration testing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Registration'
+            example:
+              email: dev@example.test
+              password: example-password
+      responses:
+        '201':
+          description: Registration accepted.
+        '400':
+          description: The registration input is invalid.
+components:
+  schemas:
+    Registration:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1

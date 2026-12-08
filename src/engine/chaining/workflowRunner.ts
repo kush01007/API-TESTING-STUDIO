@@ -2,4 +2,81 @@
  * Purpose: Executes sequential API workflows and passes extracted variables between dependent steps.
  */
 
-export {};
+import { evaluateAssertions } from "../assertions/assertionEngine";
+import { executeRequest } from "../executor/requestExecutor";
+import type { HttpRequest, JsonValue } from "../types/request.types";
+import { MAX_WORKFLOW_STEPS, MAX_WORKFLOW_TIMEOUT_MS, type WorkflowConfig, type WorkflowResult, type WorkflowStepResult } from "../types/workflow.types";
+import { extractVariable } from "./variableExtractor";
+import { resolveRequest } from "./variableResolver";
+
+type RequestCheck = (request: HttpRequest) => { ok: true; value: HttpRequest } | { ok: false; message: string };
+
+export async function runWorkflow(config: WorkflowConfig, checkRequest?: RequestCheck): Promise<WorkflowResult> {
+  const { steps, timeoutMs } = config;
+  if (steps.length < 1 || steps.length > MAX_WORKFLOW_STEPS) throw new Error("A chain must contain 1 to 10 steps.");
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_WORKFLOW_TIMEOUT_MS) throw new Error("Invalid chain timeout.");
+
+  const started = performance.now();
+  const remaining = () => Math.floor(timeoutMs - (performance.now() - started));
+  const variables = new Map<string, JsonValue>();
+  const results: WorkflowStepResult[] = [];
+  let status: WorkflowResult["status"] = "PASS";
+
+  for (const step of steps) {
+    const result: WorkflowStepResult = { id: step.id, name: step.name, status: "SKIPPED", durationMs: 0, assertions: [], variables: [] };
+    results.push(result);
+    if (status !== "PASS") continue;
+
+    const stepStart = performance.now();
+    try {
+      if (remaining() < 1) throw new Error("The chain reached its total timeout.");
+      if (step.assertions.length === 0) throw new Error("The step needs an assertion.");
+      const resolved = resolveRequest(step.request, variables);
+      const checked = checkRequest?.(resolved);
+      if (checked && !checked.ok) throw new Error(checked.message);
+      const request = checked?.value ?? resolved;
+      result.request = request;
+      const timeLeft = remaining();
+      if (timeLeft < 1) throw new Error("The chain reached its total timeout.");
+
+      const requestedTimeout = request.timeoutMs ?? 10_000;
+      if (!Number.isInteger(requestedTimeout) || requestedTimeout < 1) throw new Error("Invalid step timeout.");
+      const execution = await executeRequest({ ...request, timeoutMs: Math.min(requestedTimeout, timeLeft) });
+      if (execution.kind !== "response") {
+        throw new Error(execution.kind === "timeout" && timeLeft <= requestedTimeout ? "The chain reached its total timeout." : execution.message);
+      }
+      result.response = execution;
+      if (remaining() < 1) throw new Error("The chain reached its total timeout.");
+      const evaluation = evaluateAssertions(execution, step.assertions);
+      result.assertions = evaluation.results;
+      if (remaining() < 1) throw new Error("The chain reached its total timeout.");
+      if (!evaluation.passed) {
+        result.status = status = "FAIL";
+        result.message = "One or more assertions failed.";
+        continue;
+      }
+
+      const extracted = (step.extract ?? []).map((rule) => extractVariable(execution, rule));
+      const names = new Set<string>();
+      for (const { name } of extracted) {
+        if (variables.has(name) || names.has(name)) throw new Error(`Variable ${name} has already been extracted.`);
+        names.add(name);
+      }
+      if (remaining() < 1) throw new Error("The chain reached its total timeout.");
+      for (const { name, value } of extracted) variables.set(name, value);
+      result.variables = extracted;
+      result.status = "PASS";
+    } catch (error) {
+      result.status = status = "ERROR";
+      result.message = error instanceof Error ? error.message : "The step could not be completed.";
+    } finally {
+      result.durationMs = performance.now() - stepStart;
+    }
+  }
+
+  return { status, durationMs: performance.now() - started, steps: results, summary: {
+    total: results.length, passed: results.filter((step) => step.status === "PASS").length,
+    failed: results.filter((step) => step.status === "FAIL").length, errors: results.filter((step) => step.status === "ERROR").length,
+    skipped: results.filter((step) => step.status === "SKIPPED").length,
+  } };
+}

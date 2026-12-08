@@ -2,10 +2,13 @@
  * Purpose: Converts checked playground field settings into bounded engine-generated test cases.
  */
 
-import { generateTests, type FieldRules } from "@/engine/generator/testGenerator";
+import { generateTests, type AuthTestRules, type FieldRules } from "@/engine/generator/testGenerator";
+import type { RequestAuth } from "@/engine/types/request.types";
 import type { TestCase } from "@/engine/types/test.types";
-import { invalid, isObject, validatePlaygroundRequest, type Validation } from "./playground-server";
+import { invalid, isObject, validatePlaygroundAuth, validatePlaygroundRequest, type Validation } from "./playground-server";
 import { JSON_TYPES, jsonType, MAX_BOUNDARY_LENGTH, MAX_PLAYGROUND_TESTS, MAX_TEST_CONFIG_BYTES } from "./playground-test-config";
+import { checkPlaygroundAssertions } from "./playground-assertion-server";
+import { playgroundRedactor } from "./playground-output-redaction";
 
 // Match the sandbox format using the first eligible dot, without backtracking across dots.
 const emailPattern = /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/;
@@ -19,13 +22,50 @@ function isBoundary(value: unknown, forLength: boolean): value is number {
     (!forLength || (Number.isInteger(value) && value >= 0 && value <= MAX_BOUNDARY_LENGTH));
 }
 
+function validateAuthRules(input: unknown, base: RequestAuth | undefined): Validation<AuthTestRules | undefined> {
+  if (input === undefined) return { ok: true, value: undefined };
+  if (!base || !isObject(input)) return invalid("Configure the valid credentials in Auth before adding authentication tests.");
+  const rules: AuthTestRules = {};
+  if (input.missingStatus !== undefined) {
+    if (!isHttpStatus(input.missingStatus)) return invalid("Enter an HTTP status from 100 to 599 for missing credentials.");
+    rules.missingStatus = input.missingStatus;
+  }
+
+  const usedCredentials = new Set([JSON.stringify(base)]);
+  for (const variant of ["invalid", "expired", "insufficient"] as const) {
+    const entry = input[variant];
+    if (entry === undefined) continue;
+    const label = variant === "insufficient" ? "Lower-privilege credentials" : `${variant[0].toUpperCase()}${variant.slice(1)} credentials`;
+    if (!isObject(entry) || !isHttpStatus(entry.expectedStatus)) return invalid(`${label} need an HTTP status from 100 to 599.`);
+    const auth = validatePlaygroundAuth(entry.credentials);
+    if (!auth.ok) return invalid(`${label} need a supplied credential. ${auth.message}`);
+    const authValue = auth.value;
+    if (base.type !== authValue.type || (base.type === "api-key" && authValue.type === "api-key" &&
+        (base.location !== authValue.location || base.name !== authValue.name))) {
+      return invalid(`${label} must use the configured auth scheme and location.`);
+    }
+    const fingerprint = JSON.stringify(authValue);
+    if (usedCredentials.has(fingerprint)) return invalid("Supply different credentials for each authentication scenario.");
+    usedCredentials.add(fingerprint);
+    rules[variant] = { credentials: authValue, expectedStatus: entry.expectedStatus };
+  }
+  return { ok: true, value: rules };
+}
+
 export function preparePlaygroundTests(config: unknown): Validation<TestCase[]> {
   if (!isObject(config)) return invalid("The test configuration must be a JSON object.");
 
   const baseRequest = validatePlaygroundRequest(config.request);
   if (!baseRequest.ok) return baseRequest;
+  const authRules = validateAuthRules(config.authRules, baseRequest.value.auth);
+  if (!authRules.ok) return authRules;
   const { successStatus, fields } = config;
   if (!isHttpStatus(successStatus)) return invalid("Expected successful status must be a whole number from 100 to 599.");
+  const sampleAssertions = checkPlaygroundAssertions(config.sampleAssertions ?? [], baseRequest.value, true);
+  if (!sampleAssertions.ok) return invalid(playgroundRedactor([baseRequest.value]).text(sampleAssertions.message));
+  if (sampleAssertions.value.some((rule) => rule.type === "status" && rule.expected !== successStatus)) {
+    return invalid("Sample response status assertions must match the expected success status.");
+  }
   if (!Array.isArray(fields)) return invalid("Field settings must be a JSON array.");
   if (fields.length >= MAX_PLAYGROUND_TESTS) {
     return invalid(`Supply at most ${MAX_PLAYGROUND_TESTS - 1} field rule sets.`);
@@ -89,7 +129,9 @@ export function preparePlaygroundTests(config: unknown): Validation<TestCase[]> 
 
   let tests: TestCase[];
   try {
-    tests = generateTests(baseRequest.value, successStatus, Object.fromEntries(rules));
+    tests = generateTests(baseRequest.value, successStatus, Object.fromEntries(rules), authRules.value);
+    // The engine returns the unmodified sample first. Mutated requests keep their own expected statuses.
+    tests[0].assertions = [...tests[0].assertions, ...sampleAssertions.value.filter((rule) => rule.type !== "status")];
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     return invalid("The JSON sample is too deeply nested or too large to generate tests.");
