@@ -4,8 +4,10 @@
 
 "use client";
 
-import { useImperativeHandle, useRef, useState, type Ref } from "react";
-import { ArrowDown, ArrowUp, Play, Plus, Trash2 } from "lucide-react";
+import { playgroundHeaders } from "./playground-request-client";
+import type { EnvironmentScope } from "@/features/workspace/environment-data";
+import { useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { ArrowDown, ArrowUp, GitBranch, Play, Plus, Trash2 } from "lucide-react";
 import { variableNames } from "@/engine/chaining/variableResolver";
 import type { HttpRequest, JsonValue } from "@/engine/types/request.types";
 import { MAX_WORKFLOW_STEPS, MAX_WORKFLOW_TIMEOUT_MS, type VariableExtraction, type WorkflowConfig, type WorkflowResult, type WorkflowStep } from "@/engine/types/workflow.types";
@@ -26,7 +28,7 @@ const control = "studio-control mt-1 block w-full";
 const workflowViews = [["steps", "Steps"], ["results", "Results"]] as const;
 const hasExpectedStatus = (value: string) => /^(?:[1-5][0-9]{2})$/.test(value);
 
-export type WorkflowDraftActions = { appendRequest: (request: HttpRequest) => void };
+export type WorkflowDraftActions = { appendRequest: (request: HttpRequest, name?: string) => void };
 
 export function workflowStepDraft(step: WorkflowStep): StepDraft {
   const { request } = step;
@@ -129,13 +131,20 @@ function StepEditor({ step, index, length, running, onEdit, onMove, onRemove }: 
   </div>;
 }
 
-export function PlaygroundWorkflow({ ref }: { ref?: Ref<WorkflowDraftActions> }) {
+export function PlaygroundWorkflow({ ref, workspaceId, readOnly = false, environment, scopeKey, onAccessError, environmentPending = false }: {
+  ref?: Ref<WorkflowDraftActions>; workspaceId?: string; readOnly?: boolean; environment?: EnvironmentScope; scopeKey?: string;
+  onAccessError?: (status: number) => void; environmentPending?: boolean;
+}) {
+  const group = useId();
+  const inFlight = useRef(false);
   const [steps, setSteps] = useState<StepDraft[]>([]);
   const [selectedId, selectStep] = useState("");
   const [timeout, setTimeoutValue] = useState("30000");
   const [running, setRunning] = useState(false);
-  const [result, setResult] = useState<WorkflowResult | null>(null);
-  const [error, setError] = useState("");
+  const [outcome, setOutcome] = useState<{ scopeKey?: string; result?: WorkflowResult; error?: string } | null>(null);
+  const result = outcome?.result;
+  const stale = Boolean(outcome?.result && outcome.scopeKey !== scopeKey);
+  const error = outcome?.scopeKey === scopeKey ? outcome?.error : undefined;
   const [view, setView] = useState<(typeof workflowViews)[number][0]>("steps");
   const nextId = useRef(1);
   const selectedIndex = steps.findIndex((step) => step.id === selectedId);
@@ -143,75 +152,80 @@ export function PlaygroundWorkflow({ ref }: { ref?: Ref<WorkflowDraftActions> })
 
   function edit(next: StepDraft[]) {
     setSteps(next);
-    setResult(null);
-    setError("");
+    setOutcome(null);
   }
 
-  function appendRequest(request: HttpRequest) {
-    if (running) throw new Error("Wait for the current chain run to finish before adding a step.");
+  function appendRequest(request: HttpRequest, name = `Step ${steps.length + 1}`) {
+    if (inFlight.current || readOnly) throw new Error("Wait for the current chain run to finish before adding a step.");
     if (steps.length >= MAX_WORKFLOW_STEPS) throw new Error(`This chain already has ${MAX_WORKFLOW_STEPS} steps. Remove one before adding another.`);
     const id = `step-${nextId.current++}`;
     // The draft conversion copies credentials and serializes the body and headers into editable text.
-    edit([...steps, workflowStepDraft({ id, name: `Step ${steps.length + 1}`, request, assertions: [] })]);
+    edit([...steps, workflowStepDraft({ id, name, request, assertions: [] })]);
     selectStep(id);
     setView("steps");
   }
   useImperativeHandle(ref, () => ({ appendRequest }));
 
   async function run() {
-    if (running) return;
-    setResult(null);
-    setError("");
+    if (inFlight.current || readOnly || environmentPending) return;
+    inFlight.current = true;
+    setOutcome(null);
     setRunning(true);
     try {
       const config: WorkflowConfig = { steps: steps.map(buildStep), timeoutMs: Number(timeout) };
       const reply = await fetch("/api/playground/workflows/run", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(config),
+        method: "POST", headers: playgroundHeaders(workspaceId, environment), body: JSON.stringify(config),
       });
+      if (reply.status === 401 || reply.status === 403) onAccessError?.(reply.status);
       const data = await reply.json();
       if (!reply.ok) throw new Error(data.message ?? "Could not run the chain.");
-      setResult(data as WorkflowResult);
+      setOutcome({ scopeKey, result: data as WorkflowResult });
       setView("results");
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : "Could not run the chain.");
+      setOutcome({ scopeKey, error: problem instanceof Error ? problem.message : "Could not run the chain." });
       setView("steps");
     } finally {
+      inFlight.current = false;
       setRunning(false);
     }
   }
 
   const needsExpectedStatus = steps.some((step) => !hasExpectedStatus(step.expected));
+  function loadExample() {
+    if (readOnly || inFlight.current || (steps.length && !window.confirm("Replace the current chain with the sandbox example?"))) return;
+    const example = sandboxWorkflow.steps.map(workflowStepDraft);
+    edit(example);
+    selectStep(example[0]?.id ?? "");
+    setTimeoutValue(String(sandboxWorkflow.timeoutMs));
+    setView("steps");
+  }
 
-  return <section className="min-w-0 lg:flex lg:h-full lg:min-h-0 lg:flex-col" aria-labelledby="workflow-heading">
-    <h1 id="workflow-heading" className="mb-3 shrink-0 text-lg font-semibold tracking-tight">Chained Testing</h1>
+  return <section className="min-w-0 lg:flex lg:h-full lg:min-h-0 lg:flex-col" aria-labelledby={`${group}-heading`}>
+    <h1 id={`${group}-heading`} className="studio-page-title mb-3 shrink-0">Chained Testing</h1>
     <div className="min-w-0 rounded-lg border border-line bg-panel lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
-      <fieldset disabled={running} className="flex min-w-0 shrink-0 flex-wrap items-end gap-2 border-b border-line p-3">
-        <Button onClick={() => {
-          const example = sandboxWorkflow.steps.map(workflowStepDraft);
-          edit(example);
-          selectStep(example[0]?.id ?? "");
-          setTimeoutValue(String(sandboxWorkflow.timeoutMs));
-          setView("steps");
-        }}>Load Sandbox Example</Button>
-        <Button className="mr-auto" disabled={steps.length >= MAX_WORKFLOW_STEPS} onClick={() => appendRequest({ method: "GET", url: "" })}>
+      <fieldset disabled={running || readOnly} className="flex min-w-0 shrink-0 flex-wrap items-end gap-2 border-b border-line p-3">
+        {steps.length > 0 && <Button onClick={loadExample}>Load Sandbox Example</Button>}
+        <Button className="mr-auto" disabled={readOnly || steps.length >= MAX_WORKFLOW_STEPS} onClick={() => appendRequest({ method: "GET", url: "" })}>
           <Plus size={14} aria-hidden="true" />Add step
         </Button>
         <label className="flex flex-wrap items-center gap-2 text-xs">Total timeout (ms)
           <input className="studio-control w-24 font-mono" type="number" min="1" max={MAX_WORKFLOW_TIMEOUT_MS} value={timeout} onChange={(event) => {
-            setTimeoutValue(event.target.value); setResult(null); setError("");
+            setTimeoutValue(event.target.value); setOutcome(null);
           }} />
         </label>
-        <Button variant="primary" disabled={steps.length === 0 || needsExpectedStatus} onClick={run}>
+        <Button variant="primary" disabled={steps.length === 0 || needsExpectedStatus || readOnly || environmentPending} onClick={run}>
           <Play size={14} aria-hidden="true" />{running ? "Running chain…" : "Run chain"}
         </Button>
+        {environmentPending && <p className="w-full text-xs text-warning" role="status">Wait for the selected environment to load before running the chain.</p>}
         {needsExpectedStatus && <p className="w-full text-xs text-warning" role="status">Enter an expected HTTP status for every step before running the chain.</p>}
       </fieldset>
       <div className="flex shrink-0 flex-wrap items-center justify-between border-b border-line">
-        <Tabs group="chain" label="Chain views" value={view} items={workflowViews} onChange={setView} />
+        <Tabs group={group} label="Chain views" value={view} items={workflowViews} onChange={setView} />
         {running && <div className="px-3 py-1"><LoadingState>Running steps in order…</LoadingState></div>}
       </div>
+      {stale && <p className="mx-3 my-2 text-xs text-warning" role="status">Outdated chain results. Run the chain with the current environment to refresh them.</p>}
       {error && <p role="alert" className="m-2 rounded-md bg-negative-bg p-2 wrap-anywhere text-negative">{error}</p>}
-      <TabPanel group="chain" id="steps" active={view === "steps"} className="lg:min-h-0 lg:flex-1">
+      <TabPanel group={group} id="steps" active={view === "steps"} className="lg:min-h-0 lg:flex-1">
       {selected ? <div className="grid min-w-0 lg:h-full lg:grid-cols-[13rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
         <div className="min-w-0 border-b border-line bg-background p-2 lg:overflow-y-auto lg:overscroll-contain lg:border-r lg:border-b-0">
           <p className="px-2 py-1 text-xs font-medium text-secondary">Steps · {steps.length}/{MAX_WORKFLOW_STEPS}</p>
@@ -229,8 +243,8 @@ export function PlaygroundWorkflow({ ref }: { ref?: Ref<WorkflowDraftActions> })
             </li>)}
           </ol>
         </div>
-        <fieldset key={selected.id} disabled={running} className="min-h-0 min-w-0 lg:overflow-y-auto lg:overscroll-contain">
-        <StepEditor step={selected} index={selectedIndex} length={steps.length} running={running}
+        <fieldset key={selected.id} disabled={running || readOnly} className="min-h-0 min-w-0 lg:overflow-y-auto lg:overscroll-contain">
+        <StepEditor step={selected} index={selectedIndex} length={steps.length} running={running || readOnly}
           onEdit={(next) => edit(steps.map((step) => step.id === selectedId ? next : step))}
           onRemove={() => {
             const next = steps.filter((step) => step.id !== selectedId);
@@ -243,9 +257,12 @@ export function PlaygroundWorkflow({ ref }: { ref?: Ref<WorkflowDraftActions> })
             edit(next);
           }} />
         </fieldset>
-      </div> : <EmptyState>Add a step or load the sandbox example to start a chain.</EmptyState>}
+      </div> : <EmptyState title="No steps yet" icon={<GitBranch size={18} aria-hidden="true" />}
+        action={!readOnly && <Button onClick={loadExample}>Load Sandbox Example</Button>}>
+        {readOnly ? "An editor role is required to build or run a chain." : "Add your first request, or try a sandbox chain that passes values between requests."}
+      </EmptyState>}
       </TabPanel>
-      <TabPanel group="chain" id="results" active={view === "results"} className="lg:min-h-0 lg:flex-1 lg:overflow-auto lg:overscroll-contain">
+      <TabPanel group={group} id="results" active={view === "results"} className="lg:min-h-0 lg:flex-1 lg:overflow-auto lg:overscroll-contain">
       {result ? <div className="min-w-0 space-y-2 p-3">
       <h2 className="text-[15px] font-semibold">Chain results</h2>
       <p role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line bg-panel px-3 py-2">
@@ -276,7 +293,9 @@ export function PlaygroundWorkflow({ ref }: { ref?: Ref<WorkflowDraftActions> })
           </ResultDetails>}
         </li>)}
       </ol>
-      </div> : <EmptyState>{running ? "Results will appear when the chain finishes." : "Run the chain to see its results."}</EmptyState>}
+      </div> : <EmptyState title={running ? "Chain in progress" : "No chain results yet"}>
+        {running ? "Step results will appear when the chain finishes." : "Run your chain to see the status, assertions and extracted values for each step."}
+      </EmptyState>}
       </TabPanel>
     </div>
   </section>;

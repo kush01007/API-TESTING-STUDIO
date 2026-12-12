@@ -4,8 +4,10 @@
 
 import { generateTests, type AuthTestRules, type FieldRules } from "@/engine/generator/testGenerator";
 import type { RequestAuth } from "@/engine/types/request.types";
+import { variableNames, type VariableBindings } from "@/engine/chaining/variableResolver";
 import type { TestCase } from "@/engine/types/test.types";
-import { invalid, isObject, validatePlaygroundAuth, validatePlaygroundRequest, type Validation } from "./playground-server";
+import { invalid, isObject, resolvePlaygroundRequest, type Validation } from "./playground-server";
+import { SANDBOX_ORIGIN } from "./playground-config";
 import { JSON_TYPES, jsonType, MAX_BOUNDARY_LENGTH, MAX_PLAYGROUND_TESTS, MAX_TEST_CONFIG_BYTES } from "./playground-test-config";
 import { checkPlaygroundAssertions } from "./playground-assertion-server";
 import { playgroundRedactor } from "./playground-output-redaction";
@@ -22,7 +24,7 @@ function isBoundary(value: unknown, forLength: boolean): value is number {
     (!forLength || (Number.isInteger(value) && value >= 0 && value <= MAX_BOUNDARY_LENGTH));
 }
 
-function validateAuthRules(input: unknown, base: RequestAuth | undefined): Validation<AuthTestRules | undefined> {
+function validateAuthRules(input: unknown, base: RequestAuth | undefined, bindings?: VariableBindings): Validation<AuthTestRules | undefined> {
   if (input === undefined) return { ok: true, value: undefined };
   if (!base || !isObject(input)) return invalid("Configure the valid credentials in Auth before adding authentication tests.");
   const rules: AuthTestRules = {};
@@ -37,9 +39,10 @@ function validateAuthRules(input: unknown, base: RequestAuth | undefined): Valid
     if (entry === undefined) continue;
     const label = variant === "insufficient" ? "Lower-privilege credentials" : `${variant[0].toUpperCase()}${variant.slice(1)} credentials`;
     if (!isObject(entry) || !isHttpStatus(entry.expectedStatus)) return invalid(`${label} need an HTTP status from 100 to 599.`);
-    const auth = validatePlaygroundAuth(entry.credentials);
+    const auth = resolvePlaygroundRequest({ url: SANDBOX_ORIGIN, method: "GET", auth: entry.credentials }, bindings);
     if (!auth.ok) return invalid(`${label} need a supplied credential. ${auth.message}`);
-    const authValue = auth.value;
+    const authValue = auth.value.auth;
+    if (!authValue) return invalid(`${label} need a supplied credential.`);
     if (base.type !== authValue.type || (base.type === "api-key" && authValue.type === "api-key" &&
         (base.location !== authValue.location || base.name !== authValue.name))) {
       return invalid(`${label} must use the configured auth scheme and location.`);
@@ -52,12 +55,12 @@ function validateAuthRules(input: unknown, base: RequestAuth | undefined): Valid
   return { ok: true, value: rules };
 }
 
-export function preparePlaygroundTests(config: unknown): Validation<TestCase[]> {
+export function preparePlaygroundTests(config: unknown, bindings?: VariableBindings): Validation<TestCase[]> {
   if (!isObject(config)) return invalid("The test configuration must be a JSON object.");
 
-  const baseRequest = validatePlaygroundRequest(config.request);
+  const baseRequest = resolvePlaygroundRequest(config.request, bindings);
   if (!baseRequest.ok) return baseRequest;
-  const authRules = validateAuthRules(config.authRules, baseRequest.value.auth);
+  const authRules = validateAuthRules(config.authRules, baseRequest.value.auth, bindings);
   if (!authRules.ok) return authRules;
   const { successStatus, fields } = config;
   if (!isHttpStatus(successStatus)) return invalid("Expected successful status must be a whole number from 100 to 599.");
@@ -87,6 +90,11 @@ export function preparePlaygroundTests(config: unknown): Validation<TestCase[]> 
     }
 
     const value = body[field];
+    const bodyTemplate = isObject(config.request) && isObject(config.request.body) ? config.request.body : {};
+    if ((email || min !== undefined || max !== undefined) && bindings?.secrets?.size &&
+        variableNames(JSON.stringify(bodyTemplate[field] ?? "")).some((name) => bindings.secrets?.has(name))) {
+      return invalid(`${label} Format and boundary rules need a public sample value.`);
+    }
     const type = jsonType(value);
     if (expectedType !== undefined && (!JSON_TYPES.some((item) => item === expectedType) || expectedType !== type)) {
       return invalid(`${label} The sample value must match the expected JSON data type.`);

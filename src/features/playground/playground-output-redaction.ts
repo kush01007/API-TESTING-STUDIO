@@ -5,13 +5,10 @@
 import { basicCredentials } from "@/engine/executor/requestAuth";
 import type { HttpRequest, JsonValue } from "@/engine/types/request.types";
 import type { HttpResponse } from "@/engine/types/response.types";
+import { secretName } from "./sensitive-fields";
+export { isSensitiveName } from "./sensitive-fields";
 
 const mask = "[redacted]";
-const secretName = /^(authorization|proxy-authorization|cookie|set-cookie|authentication-info|proxy-authentication-info|(?:[a-z\d]+[-_])*(?:api[-_]?key|(?:access|refresh)[-_]?token|token|password))$/i;
-
-export function isSensitiveName(name: string): boolean {
-  return secretName.test(name) || /(?:token|credential|secret|password|session|api[-_]?key|authorization|cookie)/i.test(name);
-}
 
 export function playgroundRedactor(requests: readonly HttpRequest[], sensitiveValues: readonly JsonValue[] = []) {
   const values = new Set<string>();
@@ -19,7 +16,7 @@ export function playgroundRedactor(requests: readonly HttpRequest[], sensitiveVa
   const isSecretName = (name: string) => secretName.test(name) || names.has(name.toLowerCase());
 
   function add(value: string) {
-    if (!value.trim()) return;
+    if (!value.length) return;
     values.add(value);
     values.add(new URLSearchParams({ value }).toString().slice("value=".length));
     try { values.add(encodeURIComponent(value)); } catch { /* URL search parameters handle malformed Unicode. */ }

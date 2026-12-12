@@ -4,27 +4,13 @@
 
 import { extractVariable } from "@/engine/chaining/variableExtractor";
 import { variableNames } from "@/engine/chaining/variableResolver";
-import type { HttpRequest, JsonValue, RequestAuth } from "@/engine/types/request.types";
+import type { HttpRequest, JsonValue } from "@/engine/types/request.types";
 import { MAX_WORKFLOW_STEPS, MAX_WORKFLOW_TIMEOUT_MS, type WorkflowConfig, type WorkflowResult, type WorkflowStep } from "@/engine/types/workflow.types";
 import { checkPlaygroundAssertions } from "./playground-assertion-server";
 import { HTTP_METHODS, SANDBOX_ORIGIN } from "./playground-config";
 import { isSensitiveName, playgroundRedactor } from "./playground-output-redaction";
-import { invalid, isObject, type Validation } from "./playground-server";
+import { invalid, isObject, requestAuthTemplate, type Validation } from "./playground-server";
 import { publicAssertion } from "./playground-test-result";
-
-function authTemplate(value: unknown): RequestAuth | undefined | false {
-  if (value === undefined) return undefined;
-  if (!isObject(value)) return false;
-  if (value.type === "bearer" && typeof value.token === "string") return { type: "bearer", token: value.token };
-  if (value.type === "basic" && typeof value.username === "string" && typeof value.password === "string") {
-    return { type: "basic", username: value.username, password: value.password };
-  }
-  if (value.type === "api-key" && (value.location === "header" || value.location === "query") &&
-      typeof value.name === "string" && typeof value.value === "string") {
-    return { type: "api-key", location: value.location, name: value.name, value: value.value };
-  }
-  return false;
-}
 
 export function validateWorkflow(value: unknown): Validation<WorkflowConfig> {
   if (!isObject(value) || !Array.isArray(value.steps) || value.steps.length < 1 || value.steps.length > MAX_WORKFLOW_STEPS) {
@@ -47,7 +33,7 @@ export function validateWorkflow(value: unknown): Validation<WorkflowConfig> {
     if (typeof url !== "string" || !url.trim() || typeof method !== "string" || !HTTP_METHODS.some((allowed) => allowed === method)) {
       return invalid(`${label} Provide a supported HTTP method and a URL template.`);
     }
-    const auth = authTemplate(suppliedAuth);
+    const auth = requestAuthTemplate(suppliedAuth);
     if (auth === false) return invalid(`${label} The Auth configuration is invalid.`);
     // The executor checks the actual URL after substitution. The placeholder is deliberately not parsed here.
     const assertions = checkPlaygroundAssertions(step.assertions, { ...step.request, url: SANDBOX_ORIGIN });
@@ -70,9 +56,9 @@ export function validateWorkflow(value: unknown): Validation<WorkflowConfig> {
   return { ok: true, value: { steps, timeoutMs } };
 }
 
-export function publicWorkflowResult(config: WorkflowConfig, result: WorkflowResult): WorkflowResult {
+export function publicWorkflowResult(config: WorkflowConfig, result: WorkflowResult, environmentSecrets: readonly JsonValue[] = []): WorkflowResult {
   const requests: HttpRequest[] = [];
-  const sensitiveValues: JsonValue[] = [];
+  const sensitiveValues: JsonValue[] = [...environmentSecrets];
   const sensitiveVariables = new Set<string>();
   for (const step of config.steps) {
     // A variable used in any credential or header is treated as secret even when that step is skipped.

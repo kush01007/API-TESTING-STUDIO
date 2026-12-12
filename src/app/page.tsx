@@ -3,10 +3,8 @@
  */
 
 import { Playground } from "@/features/playground/playground";
+import { workspaceEntry, type WorkspaceSearchParams } from "@/features/workspace/workspace-entry";
 
-export default function Home() {
-  if (process.env.NODE_ENV !== "development") {
-    return <main className="mx-auto w-full max-w-3xl p-8">The API Testing Playground is available only in development.</main>;
-  }
-  return <Playground />;
+export default async function Home({ searchParams }: { searchParams: Promise<WorkspaceSearchParams> }) {
+  return <Playground {...await workspaceEntry(searchParams)} />;
 }

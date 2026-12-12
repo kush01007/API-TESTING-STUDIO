@@ -3,13 +3,13 @@
  */
 
 import { playgroundRedactor } from "@/features/playground/playground-output-redaction";
-import { playgroundJson, readPlaygroundJson } from "@/features/playground/playground-server";
+import { playgroundJson, readPlaygroundExecution } from "@/features/playground/playground-server";
 import { MAX_TEST_CONFIG_BYTES } from "@/features/playground/playground-test-config";
 import { preparePlaygroundTests } from "@/features/playground/playground-test-server";
 
 export async function POST(request: Request): Promise<Response> {
-  const input = await readPlaygroundJson(request, MAX_TEST_CONFIG_BYTES);
-  const tests = input.ok ? preparePlaygroundTests(input.value) : input;
+  const input = await readPlaygroundExecution(request, MAX_TEST_CONFIG_BYTES, false);
+  const tests = input.ok ? preparePlaygroundTests(input.value.data, input.value.bindings) : input;
   if (!tests.ok) return playgroundJson({ message: tests.message }, tests.status);
   const redact = playgroundRedactor(tests.value.map((test) => test.request));
   return playgroundJson({ tests: tests.value.map((test) => ({

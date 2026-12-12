@@ -1,0 +1,20 @@
+/** Purpose: Sends same-origin workspace requests with an explicit tenant context. */
+
+import { studioJsonHeaders } from "@/features/account/account-client";
+import { workspaceHeader } from "./team-data";
+
+export class WorkspaceRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+export async function teamRequest<T>(path: string, method = "GET", body?: object, signal?: AbortSignal, workspaceId?: string): Promise<T> {
+  const response = await fetch(`/api/workspace/${path}`, {
+    method, signal, headers: { ...studioJsonHeaders, ...(workspaceId && { [workspaceHeader]: workspaceId }) },
+    ...(body && { body: JSON.stringify(body) }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new WorkspaceRequestError(data?.message ?? "Could not reach the workspace.", response.status);
+  return data as T;
+}

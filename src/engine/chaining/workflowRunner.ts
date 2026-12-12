@@ -7,11 +7,11 @@ import { executeRequest } from "../executor/requestExecutor";
 import type { HttpRequest, JsonValue } from "../types/request.types";
 import { MAX_WORKFLOW_STEPS, MAX_WORKFLOW_TIMEOUT_MS, type WorkflowConfig, type WorkflowResult, type WorkflowStepResult } from "../types/workflow.types";
 import { extractVariable } from "./variableExtractor";
-import { resolveRequest } from "./variableResolver";
+import { resolveRequest, type VariableBindings } from "./variableResolver";
 
 type RequestCheck = (request: HttpRequest) => { ok: true; value: HttpRequest } | { ok: false; message: string };
 
-export async function runWorkflow(config: WorkflowConfig, checkRequest?: RequestCheck): Promise<WorkflowResult> {
+export async function runWorkflow(config: WorkflowConfig, checkRequest?: RequestCheck, environment?: VariableBindings): Promise<WorkflowResult> {
   const { steps, timeoutMs } = config;
   if (steps.length < 1 || steps.length > MAX_WORKFLOW_STEPS) throw new Error("A chain must contain 1 to 10 steps.");
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_WORKFLOW_TIMEOUT_MS) throw new Error("Invalid chain timeout.");
@@ -19,6 +19,9 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
   const started = performance.now();
   const remaining = () => Math.floor(timeoutMs - (performance.now() - started));
   const variables = new Map<string, JsonValue>();
+  const bindings = new Map(environment?.values);
+  const disabled = new Set(environment?.disabled);
+  const unconfigured = new Set(environment?.unconfigured);
   const results: WorkflowStepResult[] = [];
   let status: WorkflowResult["status"] = "PASS";
 
@@ -31,7 +34,7 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
     try {
       if (remaining() < 1) throw new Error("The chain reached its total timeout.");
       if (step.assertions.length === 0) throw new Error("The step needs an assertion.");
-      const resolved = resolveRequest(step.request, variables);
+      const resolved = resolveRequest(step.request, bindings, { disabled, unconfigured, secrets: environment?.secrets, privateValues: environment?.privateValues });
       const checked = checkRequest?.(resolved);
       if (checked && !checked.ok) throw new Error(checked.message);
       const request = checked?.value ?? resolved;
@@ -63,7 +66,12 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
         names.add(name);
       }
       if (remaining() < 1) throw new Error("The chain reached its total timeout.");
-      for (const { name, value } of extracted) variables.set(name, value);
+      for (const { name, value } of extracted) {
+        variables.set(name, value);
+        bindings.set(name, value);
+        disabled.delete(name);
+        unconfigured.delete(name);
+      }
       result.variables = extracted;
       result.status = "PASS";
     } catch (error) {

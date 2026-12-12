@@ -7,7 +7,7 @@ import { importOperations } from "@/lib/imports/openApiMapping";
 import { MAX_OPENAPI_BYTES } from "@/lib/imports/openApiParser";
 
 export async function POST(request: Request): Promise<Response> {
-  const input = await readPlaygroundJson(request, 6 * MAX_OPENAPI_BYTES + 1024);
+  const input = await readPlaygroundJson(request, 6 * MAX_OPENAPI_BYTES + 1024, false);
   if (!input.ok) return playgroundJson({ message: input.message }, input.status);
   const data = input.value;
   if (!isObject(data) || typeof data.source !== "string" || (data.format !== "json" && data.format !== "yaml")) {

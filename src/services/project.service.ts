@@ -2,40 +2,54 @@
  * Purpose: Handles project-related application logic and persistence operations.
  */
 
-import { workspaceDb } from "@/lib/db";
+import { recordWorkspaceActivity, type WorkspaceAccess, type WorkspaceTransaction } from "./workspace-access";
+import type { CollectionSummary } from "@/features/workspace/workspace-data";
 
-const localProject = { ownerId: null } as const;
 const byName = [{ name: "asc" }, { id: "asc" }] as const;
 
-export function projectScope(projectId: string) {
-  return { id: projectId, ...localProject };
+export function projectScope(workspaceId: string, projectId: string) {
+  return { id: projectId, workspaceId };
 }
 
-export function listProjects() {
-  return workspaceDb().project.findMany({
-    where: localProject,
+export function listProjects(tx: WorkspaceTransaction, workspaceId: string) {
+  return tx.project.findMany({
+    where: { workspaceId },
     orderBy: [...byName],
     select: {
       id: true, name: true, description: true,
-      collections: {
-        orderBy: [...byName],
-        select: {
-          id: true, name: true,
-          requests: { orderBy: [...byName], select: { id: true, name: true, method: true } },
-        },
-      },
+      requests: { where: { collectionId: null }, orderBy: [...byName], select: { id: true, name: true, method: true } },
+      collections: { orderBy: [...byName], select: {
+        id: true, name: true, parentCollectionId: true,
+        requests: { orderBy: [...byName], select: { id: true, name: true, method: true } },
+      } },
     },
-  });
+  }).then((projects) => projects.map((project) => {
+    const folders: CollectionSummary[] = project.collections.map((folder) => ({ ...folder, children: [], requests: folder.requests.map((request) => ({
+      ...request, incomplete: request.method === null,
+    })) }));
+    const byId = new Map(folders.map((folder) => [folder.id, folder]));
+    const roots = folders.filter((folder) => !folder.parentCollectionId);
+    for (const folder of folders) {
+      if (folder.parentCollectionId) byId.get(folder.parentCollectionId)?.children.push(folder);
+    }
+    return { ...project, requests: project.requests.map((request) => ({ ...request, incomplete: request.method === null })), collections: roots };
+  }));
 }
 
-export function createProject(name: string, description: string) {
-  return workspaceDb().project.create({ data: { ...localProject, name, description }, select: { id: true } });
+export async function createProject(tx: WorkspaceTransaction, access: WorkspaceAccess, name: string, description: string) {
+  const project = await tx.project.create({ data: { workspaceId: access.id, name, description }, select: { id: true } });
+  await recordWorkspaceActivity(tx, access, "created", "project", project.id);
+  return project;
 }
 
-export function updateProject(projectId: string, name: string, description: string) {
-  return workspaceDb().project.update({ where: projectScope(projectId), data: { name, description }, select: { id: true } });
+export async function updateProject(tx: WorkspaceTransaction, access: WorkspaceAccess, projectId: string, name: string, description: string) {
+  const project = await tx.project.update({ where: projectScope(access.id, projectId), data: { name, description }, select: { id: true } });
+  await recordWorkspaceActivity(tx, access, "updated", "project", project.id);
+  return project;
 }
 
-export function deleteProject(projectId: string) {
-  return workspaceDb().project.delete({ where: projectScope(projectId), select: { id: true } });
+export async function deleteProject(tx: WorkspaceTransaction, access: WorkspaceAccess, projectId: string) {
+  const project = await tx.project.delete({ where: projectScope(access.id, projectId), select: { id: true } });
+  await recordWorkspaceActivity(tx, access, "deleted", "project", project.id);
+  return project;
 }

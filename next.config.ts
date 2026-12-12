@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // The provider returns short-lived credentials in the OAuth callback query.
+  logging: { incomingRequests: { ignore: [/\/api\/auth\/google\/callback(?:\?|$)/] } },
   turbopack: {
     rules: {
       // Let Turbopack handle CSS Modules directly so their class bindings stay scoped.

@@ -1,6 +1,6 @@
 # AI API Testing Studio — System Architecture
 
-> **Status:** The local testing engine, Playground, and persistent workspace are implemented. Platform accounts and historical run persistence are planned.
+> **Status:** The local testing engine, Playground, persistent workspace and platform accounts are implemented. Historical run persistence is planned.
 > Nothing in this document claims runtime feature implementation unless explicitly marked as **Implemented**.
 
 ---
@@ -18,7 +18,8 @@
 | Directory & module scaffolding | **Implemented** | Placeholder `.ts` modules and `.gitkeep` directory markers created. |
 | Core testing engine (`src/engine`) | **Implemented for local development** | HTTP execution, assertions, deterministic generation, individual and suite runs, chains, and regression comparison. |
 | Application services & PostgreSQL/Prisma | **Local workspace implemented** | Neon setup and Prisma migration are available. Projects, collections, and saved requests use database-backed services. |
-| Web UI pages & Route Handlers (`src/app`) | **Local Playground implemented** | API Workspace with Request, Tests and Regression tabs, plus OpenAPI Import and Chained Testing. Routes are development-only. |
+| Web UI pages & Route Handlers (`src/app`) | **Authenticated workspace implemented** | Private API Workspace, OpenAPI Import and Chained Testing. Sandbox tools remain development-only. |
+| Platform accounts | **Implemented** | Password and Google sign-in use database-backed sessions. Verification, recovery and account settings share the existing authorization boundary. |
 | AI assistance (`src/ai`) | **Planned** | Optional enhancement placeholders only; provider not finalized. |
 | Local CLI & GitHub Actions (`cli`, `.github/workflows`) | **Planned** | CLI placeholders created; workflow YAML deferred. |
 | Automated tests (`tests`) & Vitest config | **Implemented** | Node-based unit and route integration tests run with `npm test` and require no server. |
@@ -55,11 +56,15 @@ Target REST APIs
 
 The Playground owns the request draft and uses one persistent toolbar for Request, Tests and Regression. The shell keeps tool panels mounted while navigating so drafts and results persist. Applying an OpenAPI operation switches to Request and initializes the test rules. Generated tests are scoped to their input configuration, and a trusted regression baseline is tied to a fingerprint of its request and stored with the redacted response in page memory.
 
+Projects is the workspace landing view. The searchable list and expandable Explorer share one project catalog scoped to the active workspace. Explorer represents project-level requests alongside optional, recursively nested folders and their saved requests. A named request may be persisted before its configuration is complete; its request payload remains null until the editor can save a validated, credential-scrubbed configuration. Temporary editor drafts and tool results stay in memory. The list displays counts from the same project, folder and request data used in Explorer. The URL carries workspace ID, project ID and view so a reload restores project scope without switching to a different project's environments.
+
 On desktop, the workspace uses the available viewport height. Editors, response previews, test lists, and chain steps and results scroll inside their own panels. Narrow layouts stack panels and use page scrolling.
 
 **Add to Chain** uses the same validated request draft as **Send**. The chain editor copies it into a new step, keeps existing steps, and requires an expected status before execution. Step timeouts remain subject to the chain's total timeout. The OpenAPI file picker and drop zone share one import path, and replacing or removing a file cancels any pending import for that file.
 
 Workspace components share semantic Tailwind tokens, compact controls, accessible dropdowns, and redacted code previews. CodeMirror provides JSON editing, Lucide supplies icons, and the bundled Geist fonts are served locally. CSS follows the OS color scheme initially. A small script applies explicit Light or Dark preferences before paint, and the Theme menu persists only the selected mode in browser storage. Switching themes does not rebuild editors or state.
+
+The shared controls provide keyboard-operated menus, in-context notices, compact empty states and native dialogs. Tooltips use a 380 ms delay and render outside scroll containers. Clipboard feedback lasts 1.75 seconds after the write completes, with an independent timer for each control. Only already-redacted output is available to response copy controls.
 
 Request validation rules describe request mutations. Response assertions are explicit expectations checked by the same engine for standalone tests and chain steps. The UI reuses one assertion editor and result display. An explicit opt-in attaches response expectations to the unmodified generated sample without attaching them to mutated requests. The route boundary applies size and JSON Schema policies before the test definition validator compiles schemas with Ajv. Displayed outcomes are redacted.
 
@@ -69,14 +74,52 @@ The Next.js handlers validate and redact data at the web boundary. Execution is 
 
 ### Persistent workspace
 
-The sidebar uses the workspace routes to read a hierarchy and open saved requests. The shared request editor owns the unsaved draft. Save sends a scrubbed representation to a Route Handler, which checks the request and calls a service. The service scopes the Prisma operation by project and collection, and Prisma connects through the Neon adapter. Reads return a scrubbed definition that can be loaded without execution.
+Each personal workspace is private and has one Owner. A team workspace can have one Owner and multiple Editors and Viewers. `WorkspaceMember` is the many-to-many join between accounts and workspaces and the source of truth for roles. Each project belongs to one workspace. An unassigned legacy project has no workspace and is invisible through ordinary routes.
+
+The sidebar sends the selected workspace ID to the Route Handler. The handler resolves the verified session, and the service resolves the corresponding membership and scopes the Prisma query to the workspace and every parent ID. Authorization comes from those database rows. Mutations and role changes acquire the same workspace row lock, preventing a concurrent role change from racing a resource write. Reads return a scrubbed saved definition without executing it. Switching workspaces creates a fresh editor after confirmation when there is temporary work to discard. [Session and verification flow](AUTHENTICATION.md)
+
+| Permission | Owner | Editor | Viewer |
+|---|---|---|---|
+| Read shared resources, membership and activity | Yes | Yes | Yes |
+| Change resources or execute workspace-scoped sandbox requests and tests | Yes | Yes | No |
+| Rename or delete the team, manage members and invitations | Yes | No | No |
+| Leave the team | No | Yes | Yes |
+
+Authentication establishes who made the call. Authorization checks what that account may do in the selected workspace. Workspace and full parent predicates make a guessed resource ID insufficient to read or change another tenant's records. A missing membership or mismatched parent returns 404. A recognized member lacking a permission receives 403. Development-only, sandbox-origin and redirect restrictions still apply to execution. The existing unscoped runner accepts independent, unsaved request configurations and has no ability to load another workspace's data.
+
+```mermaid
+flowchart LR
+  A[Sidebar or API client] --> B[Check origin and verified session]
+  B --> C[Resolve workspace membership from PostgreSQL]
+  C --> D{Role allows action?}
+  D -- No --> E[Reject access]
+  D -- Yes --> F[Apply workspace and full parent predicates]
+  F --> G[Read or write scrubbed configuration]
+  C --> H[For execution also enforce local sandbox policy]
+```
+
+The owner sends an email-bound invitation through Brevo. Only the hash of the random invitation token is stored in PostgreSQL. A URL fragment carries the raw token to the review page, which stages it in a short-lived HttpOnly browser cookie so normal password or Google sign-in and email verification can complete. No request to the review page accepts an invitation. Explicit acceptance locks the workspace and account, checks the current verified address and live token, inserts membership, and consumes the invitation in one transaction. Resending rotates the token. Workspace activity records only actor ID, resource ID and type, action and time. The server pages that history 25 rows at a time.
+
+Members reload the saved library to see each other's changes. Editor drafts and execution results remain in browser memory, and only membership-backed setup is shared. Invitation sending uses the existing per-process rate limiter plus a persisted destination cooldown. A multi-instance deployment would require a shared limiter. Team deletion also removes its activity history.
+
+The verification confirmation page consumes an email-address-bound token through a POST and never issues a workspace session. The original browser checks its own session while it waits, then opens the workspace when that account is verified. Address correction and token consumption serialize on the user row so an old link cannot verify a replacement address or reset its password.
 
 ```mermaid
 erDiagram
-  USER o|--o{ PROJECT : owns
+  USER ||--o{ SESSION : authenticates
+  USER ||--o{ ACCOUNT_TOKEN : verifies
+  USER ||--o{ WORKSPACE_MEMBER : joins
+  WORKSPACE ||--o{ WORKSPACE_MEMBER : grants
+  WORKSPACE ||--o{ WORKSPACE_INVITATION : issues
+  WORKSPACE ||--o{ WORKSPACE_ACTIVITY : records
+  USER o|--o{ WORKSPACE_INVITATION : sends
+  USER o|--o{ WORKSPACE_ACTIVITY : performs
+  WORKSPACE o|--o{ PROJECT : contains
+  PROJECT ||--o{ ENVIRONMENT : contains
+  USER ||--o{ ENVIRONMENT_SELECTION : selects
+  ENVIRONMENT ||--o{ ENVIRONMENT_SELECTION : selected
   PROJECT ||--o{ COLLECTION : groups
   COLLECTION ||--o{ SAVED_REQUEST : contains
-  PROJECT ||--o{ ENVIRONMENT : defines
   PROJECT ||--o{ TEST_SUITE : groups
   TEST_SUITE ||--o{ TEST_CASE : orders
   PROJECT ||--o{ WORKFLOW : groups
@@ -95,11 +138,18 @@ erDiagram
 
 | Model | Responsibility |
 |---|---|
-| User | Future account identity and optional project owner. A referenced user cannot be deleted until projects are reassigned or removed. |
-| Project | Workspace root, with name and description. Local routes expose only ownerless projects. |
-| Collection | Groups saved requests under one project. |
-| SavedRequest | Stores indexed relational identity and scalar method, URL and timeout. JSONB preserves ordered headers and query rows, the arbitrary JSON body, and Auth metadata. |
-| Environment | Future named configuration within one project. JSONB is intended for variable data or secret references. |
+| User | Account with normalized email, display name and an optional salted password hash or Google identity. |
+| Session | Hash of an opaque browser token with a seven-day expiration. Sessions cascade when an account is deleted. |
+| AccountToken | Single-use verification or password reset hash bound to the intended address, with expiration and one current row per account and purpose. |
+| Workspace | Private personal workspace or shared team workspace. The personal workspace ID is deterministic for idempotent provisioning. |
+| WorkspaceMember | Unique account/workspace membership with its assigned role. A partial unique index permits one Owner. |
+| WorkspaceInvitation | Address-bound single-use token hash, role, inviter, status, expiration and timestamps. |
+| WorkspaceActivity | Minimal records of successful workspace, membership and resource changes. |
+| Project | Root of a saved-resource subtree inside one workspace. Legacy unassigned projects require explicit development assignment. |
+| Collection | Optional, recursively nested folder under one project. A composite parent foreign key ensures parent and child belong to the same project. |
+| SavedRequest | Belongs directly to one project and optionally to a folder. Incomplete named requests have null method, URL, timeout and config; complete requests store scalar method, URL and timeout, while JSONB preserves ordered headers and query rows, arbitrary JSON body, and scrubbed Auth metadata. |
+| Environment | A project-scoped configuration with versioned JSONB variable entries. Each secret entry contains ciphertext or a missing-value marker. |
+| EnvironmentSelection | The selected environment for a user and project. A composite foreign key keeps the selection in the same project. |
 | TestSuite | Future grouping and execution history for ordered test cases in a project. |
 | TestCase | Future ordered case with a JSONB engine-shaped definition and optional link to a saved request. |
 | Workflow | Future project-owned chain with a total timeout. |
@@ -108,7 +158,27 @@ erDiagram
 | TestRun | Future history for a project's setup and timestamps, with optional suite, workflow and environment links. |
 | TestResult | Future ordered outcome per run, with relational status and duration. JSONB holds response and assertion detail of variable shape. |
 
-UUID keys and foreign keys enforce parentage. Indexes support navigation and future history, with unique order constraints for cases, steps and results. Cascades remove project and collection subtrees. Nullable definition links detach on deletion so future run details can retain their context. Future services will enforce project scope when assigning links to suites, workflows, environments and saved requests. Only projects, collections and saved requests have CRUD in this phase.
+UUID keys and foreign keys enforce parentage. Cascades remove team workspace, project and collection subtrees. Deleting an environment clears its selections. Nullable definition links detach on deletion so future run details can retain their context. Future suites, workflows and history inherit membership through their project. They currently have no workspace persistence endpoints.
+
+### Environment resolution
+
+An environment supplies reusable configuration to a request template. Development usually points to a developer's local API, staging to a pre-release service, and production to the live service. Those names are descriptive. The same local sandbox rule still applies at execution.
+
+PostgreSQL keeps environments relational so project ownership, unique names and user selection can be enforced by foreign keys and indexes. Variables are bounded, versioned JSONB entries because the editor loads and saves the set as a unit. The database retains stable variable IDs, types and enabled flags. Secret fields hold authenticated AES-256-GCM ciphertext bound to the environment and variable IDs. A fresh nonce is used per replacement. Unlike hashing, encryption lets an authorized server recover the credential for the outbound request. The browser reads only a secret's metadata and whether it has a configured value. Duplicates omit ciphertext. [Key configuration and recovery](DATABASE.md#configure-environment-secrets)
+
+```mermaid
+flowchart LR
+  A[Project, selected environment and request template] --> B[Verified session and workspace role]
+  B --> C[Load scoped variable metadata and check revision]
+  C --> D[Decrypt enabled secrets on server execution]
+  D --> E[Expand placeholders with the independent engine]
+  R[Values extracted from earlier successful chain steps] --> E
+  E --> F[Validate resolved target and sandbox policy]
+  F --> G[Execute with redirect following disabled]
+  G --> H[Redact and return captured result]
+```
+
+The resolver makes one pass. A runtime variable extracted during the current chain shadows an environment variable with the same name without altering the saved environment. An entire JSON placeholder retains the type of a resolved runtime value. Admin-configured Text and Secret values are strings. Missing or disabled references block execution, and an empty Text value stays empty. Secret references work in headers, supported Auth fields and JSON values. They are blocked in URLs and query-based API-key credentials. Secret-designated names keep this restriction inside a chain even if a later step extracts a value of the same name. A comparison baseline includes its template and environment revision, so switching values requires returning to the original configuration or capturing a new baseline. Environment writes use the existing workspace lock, and activity logs record action, actor and environment ID without variable values.
 
 See [database setup and verification](DATABASE.md) for environment variables, migration commands, and the development boundary.
 
@@ -431,9 +501,8 @@ The following planned files were **intentionally omitted** during scaffolding be
 ### 8.1 Deferred Next.js App Router Files (`src/app/`)
 
 - **Root boundaries:** `src/app/loading.tsx`, `src/app/error.tsx`, `src/app/not-found.tsx` (root loading, error, and 404 UI boundaries).
-- **Auth group:** `src/app/(auth)/layout.tsx`, `src/app/(auth)/login/page.tsx`, `src/app/(auth)/signup/page.tsx`.
 - **Dashboard group:** `src/app/(dashboard)/layout.tsx`, `src/app/(dashboard)/dashboard/page.tsx`, `src/app/(dashboard)/projects/page.tsx`, `src/app/(dashboard)/projects/[projectId]/page.tsx`, `src/app/(dashboard)/collections/[collectionId]/page.tsx`, `src/app/(dashboard)/endpoints/[endpointId]/page.tsx`, `src/app/(dashboard)/test-suites/page.tsx`, `src/app/(dashboard)/test-suites/[suiteId]/page.tsx`, `src/app/(dashboard)/workflows/page.tsx`, `src/app/(dashboard)/workflows/[workflowId]/page.tsx`, `src/app/(dashboard)/environments/page.tsx`, `src/app/(dashboard)/history/page.tsx`, `src/app/(dashboard)/reports/[runId]/page.tsx`, `src/app/(dashboard)/regressions/page.tsx`, `src/app/(dashboard)/integrations/page.tsx`, `src/app/(dashboard)/settings/page.tsx`.
-- **Backend Route Handlers (`src/app/api/`):** See [`API_REFERENCE.md`](./API_REFERENCE.md) for the complete list of deferred `route.ts` endpoints (including provider-specific `src/app/api/auth/*` routes).
+- **Backend Route Handlers (`src/app/api/`):** See [`API_REFERENCE.md`](./API_REFERENCE.md) for implemented and deferred endpoints.
 
 ### 8.2 Deferred CI/CD & Tooling Configs
 
@@ -448,7 +517,7 @@ Vitest configuration is active in `vitest.config.mts`. Unit tests in `tests/unit
 The following design choices are deliberately left open until their respective implementation phases:
 
 1. **AI Provider & Model:** Gemini or another suitable LLM provider; exact SDK and model selection not finalized.
-2. **Authentication Library & Routes:** Exact auth strategy/library and provider-specific routes under `src/app/api/auth/` not finalized.
+2. **Hosted Authentication Hardening:** Distributed throttling, provider delivery monitoring and expired-row cleanup are deferred.
 3. **Secret Storage Mechanism:** Exact key-management and encryption details for stored user API credentials not finalized.
 4. **Historical snapshots:** Finalize response retention, snapshot contents, and authorization before enabling history persistence.
 5. **Report Export Formats:** JSON, CSV, and PDF have been discussed; exact initial export set is not locked.

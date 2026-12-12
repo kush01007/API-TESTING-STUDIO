@@ -7,6 +7,9 @@ import { POST as runSuite } from "@/app/api/playground/tests/run/route";
 import { POST as runChain } from "@/app/api/playground/workflows/run/route";
 import type { AssertionDefinition } from "@/engine/types/assertion.types";
 
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/auth", () => ({ currentUser: async () => ({ id: "signed-in-test-user", emailVerified: true }) }));
+
 const request = { method: "GET", url: "http://127.0.0.1:4000/api/products" };
 const schema: AssertionDefinition = {
   type: "schema",
@@ -14,7 +17,7 @@ const schema: AssertionDefinition = {
 };
 
 function post(value: unknown) {
-  return new Request("http://localhost", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
+  return new Request("http://localhost", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost", "X-Studio-Request": "1" }, body: JSON.stringify(value) });
 }
 
 test("runs all six response assertion kinds without mutating the submitted request", async () => {

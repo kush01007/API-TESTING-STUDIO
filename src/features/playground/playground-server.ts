@@ -2,6 +2,17 @@
  * Purpose: Applies the same development and sandbox request checks to all playground routes.
  */
 
+import { currentUser } from "@/lib/auth";
+import { invalid, jsonResponse, readJson, type Validation } from "@/lib/http";
+import { isStudioRequest } from "@/lib/security/studioRequest";
+import { workspaceDb } from "@/lib/db";
+import { workspaceHeader } from "@/features/workspace/team-data";
+import { idOf, WorkspaceInputError } from "@/features/workspace/workspace-data";
+import { workspaceAccess } from "@/services/workspace-access";
+import { environmentBindings } from "@/services/environment.service";
+import { environmentHeader, environmentRevisionHeader, projectHeader } from "@/features/workspace/environment-data";
+import { EnvironmentSecretError } from "@/lib/security/environment-secrets";
+import { resolveRequest, type VariableBindings } from "@/engine/chaining/variableResolver";
 import type { HttpRequest, JsonValue, RequestAuth } from "@/engine/types/request.types";
 import { DEFAULT_TIMEOUT_MS, HTTP_METHODS, MAX_TIMEOUT_MS, SANDBOX_ORIGIN } from "./playground-config";
 
@@ -49,47 +60,88 @@ export function validatePlaygroundAuth(input: unknown): Validation<RequestAuth> 
   }
 }
 
-export type Validation<T> = { ok: true; value: T } | { ok: false; message: string; status: number };
-
-export function invalid(message: string, status = 400): Validation<never> {
-  return { ok: false, message, status };
-}
-
-export function playgroundJson(value: unknown, status = 200) {
-  return Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
-}
+export { invalid, jsonResponse as playgroundJson };
+export type { Validation };
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export async function readPlaygroundJson(request: Request, maxBytes?: number): Promise<Validation<unknown>> {
+async function readPlaygroundInput(request: Request, maxBytes: number | undefined, executes: boolean, useEnvironment: boolean): Promise<Validation<{
+  data: unknown; bindings?: VariableBindings; secretValues: JsonValue[];
+}>> {
   if (process.env.NODE_ENV !== "development") return invalid("The playground is available only in development.", 404);
-
-  const contentType = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
-  if (contentType !== "application/json") return invalid("Send the request configuration as application/json.", 415);
-
+  if (!isStudioRequest(request)) return invalid("A same-origin request is required.", 403);
   try {
-    if (maxBytes === undefined) return { ok: true, value: await request.json() };
-    if (!request.body) return invalid("The request configuration contains invalid JSON.");
-
-    const reader = request.body.getReader();
-    const decoder = new TextDecoder();
-    let bytes = 0;
-    let text = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > maxBytes) {
-        void reader.cancel().catch(() => {});
-        return invalid("The test configuration is too large.", 413);
-      }
-      text += decoder.decode(value, { stream: true });
+    const user = await currentUser();
+    if (!user) return invalid("Sign in to continue.", 401);
+    if (!user.emailVerified) return invalid("Verify your email before using the playground.", 403);
+    const selectedWorkspace = request.headers.get(workspaceHeader);
+    const workspaceId = selectedWorkspace === null ? undefined : idOf(selectedWorkspace);
+    // The unscoped sandbox accepts independent drafts. A selected workspace must authorize each run anew.
+    if (workspaceId !== undefined) await workspaceAccess(workspaceDb(), workspaceId, user.id, executes ? "edit" : "view");
+    const input = await readJson(request, maxBytes);
+    if (!input.ok) return input;
+    const environmentId = useEnvironment ? request.headers.get(environmentHeader) : null;
+    if (environmentId === null) return { ok: true, value: { data: input.value, secretValues: [] } };
+    if (!workspaceId) return invalid("Choose a workspace and project before using an environment.");
+    // Recheck membership after reading the body and before loading any stored variables.
+    const environment = await environmentBindings(workspaceDb(), workspaceId, {
+      environmentId: idOf(environmentId), projectId: idOf(request.headers.get(projectHeader)),
+      revision: request.headers.get(environmentRevisionHeader) ?? undefined,
+    }, executes ? "execute" : "preview", user.id);
+    return { ok: true, value: { data: input.value, ...environment } };
+  } catch (error) {
+    if (error instanceof WorkspaceInputError) return invalid(error.message);
+    if (error instanceof EnvironmentSecretError) return invalid(error.message, 503);
+    if (error instanceof Response) {
+      const { message } = await error.json() as { message: string };
+      return invalid(message, error.status);
     }
-    return { ok: true, value: JSON.parse(text + decoder.decode()) as unknown };
-  } catch {
-    return invalid("The request configuration contains invalid JSON.");
+    return invalid("Accounts are unavailable.", 503);
+  }
+}
+
+export async function readPlaygroundJson(request: Request, maxBytes?: number, executes = true): Promise<Validation<unknown>> {
+  const input = await readPlaygroundInput(request, maxBytes, executes, false);
+  return input.ok ? { ok: true, value: input.value.data } : input;
+}
+
+export function readPlaygroundExecution(request: Request, maxBytes = 64 * 1024, executes = true) {
+  return readPlaygroundInput(request, maxBytes, executes, true);
+}
+
+export function requestAuthTemplate(value: unknown): RequestAuth | undefined | false {
+  if (value === undefined) return undefined;
+  if (!isObject(value)) return false;
+  if (value.type === "bearer" && typeof value.token === "string") return { type: "bearer", token: value.token };
+  if (value.type === "basic" && typeof value.username === "string" && typeof value.password === "string") {
+    return { type: "basic", username: value.username, password: value.password };
+  }
+  if (value.type === "api-key" && (value.location === "header" || value.location === "query") &&
+    typeof value.name === "string" && typeof value.value === "string") {
+    return { type: "api-key", location: value.location, name: value.name, value: value.value };
+  }
+  return false;
+}
+
+export function resolvePlaygroundRequest(config: unknown, bindings?: VariableBindings): Validation<HttpRequest> {
+  if (!isObject(config) || typeof config.url !== "string" || typeof config.method !== "string") return validatePlaygroundRequest(config);
+  try {
+    if (!JSON.stringify(config).includes("{{")) return validatePlaygroundRequest(config);
+    const { url, method, auth, body, headers, timeoutMs } = config;
+    const credentials = requestAuthTemplate(auth);
+    if (credentials === false) return invalid("Choose a supported authentication scheme.");
+    if (headers !== undefined && (!isObject(headers) || Object.values(headers).some((value) => typeof value !== "string"))) {
+      return invalid("Headers must be a JSON object with string values.");
+    }
+    if (body !== undefined && !hasFiniteNumbers(body)) return invalid("The JSON body must contain only finite numbers.");
+    const template = { url: url as string, method: method as string, body, timeoutMs: timeoutMs as number | undefined,
+      auth: credentials, headers: headers as HttpRequest["headers"] };
+    return validatePlaygroundRequest(resolveRequest(template, bindings?.values ?? new Map(), bindings));
+  } catch (error) {
+    return invalid(error instanceof RangeError ? "The request is too deeply nested or too large." :
+      error instanceof Error ? error.message : "Could not resolve request variables.");
   }
 }
 

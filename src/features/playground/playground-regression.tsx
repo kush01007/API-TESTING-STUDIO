@@ -4,16 +4,17 @@
 
 "use client";
 
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { GitCompareArrows, ScanLine } from "lucide-react";
 import { detectRegression, type RegressionResult } from "@/engine/regression/regressionDetector";
 import { validateRegressionSnapshot } from "@/engine/regression/resultComparator";
 import type { HttpRequest } from "@/engine/types/request.types";
 import type { HttpResponse } from "@/engine/types/response.types";
 import { SANDBOX_ORIGIN } from "./playground-config";
-import { sendPlaygroundRequest } from "./playground-request-client";
+import { executePlaygroundRequest } from "./playground-request-client";
+import type { EnvironmentScope } from "@/features/workspace/environment-data";
 import { CodeViewer } from "./workspace-code";
-import { Button, ConfirmButton, LoadingState, ResultDetails, StatusBadge } from "./workspace-controls";
+import { Button, ConfirmButton, EmptyState, LoadingState, ResultDetails, StatusBadge } from "./workspace-controls";
 
 export const REGRESSION_EXAMPLE_URL = `${SANDBOX_ORIGIN}/api/regression/product`;
 
@@ -26,9 +27,9 @@ const categoryLabels = {
   "value-changed": "Value changed", "response-time-degraded": "Response time exceeded tolerance",
 };
 
-async function fingerprint(request: HttpRequest): Promise<string> {
+async function fingerprint(request: HttpRequest, scopeKey?: string): Promise<string> {
   // Associate the baseline with the complete request without retaining its URL, body, or credentials in the snapshot.
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(request)));
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([request, scopeKey])));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -46,14 +47,21 @@ function ResponseSnapshot({ title, response }: { title: string; response?: HttpR
   </div>;
 }
 
-export function PlaygroundRegression({ response, revision, exampleLoaded, buildRequest, onLoadExample }: {
+export function PlaygroundRegression({ response, revision, exampleLoaded, buildRequest, onLoadExample, workspaceId, readOnly = false, environment, scopeKey, onAccessError }: {
   response?: HttpResponse;
   revision: object;
   exampleLoaded: boolean;
   buildRequest: () => HttpRequest;
   onLoadExample: () => boolean;
+  workspaceId?: string;
+  readOnly?: boolean;
+  environment?: EnvironmentScope;
+  scopeKey?: string;
+  onAccessError?: (status: number) => void;
 }) {
-  const [baseline, setBaseline] = useState<{ fingerprint: string; response: HttpResponse } | null>(null);
+  const id = useId();
+  const inFlight = useRef(false);
+  const [baseline, setBaseline] = useState<{ fingerprint: string; response: HttpResponse; scopeKey?: string } | null>(null);
   const [comparison, setComparison] = useState<{ revision: object; response: HttpResponse; result: RegressionResult } | null>(null);
   const [ignored, setIgnored] = useState("");
   const [compareValues, setCompareValues] = useState(true);
@@ -63,37 +71,43 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [version, setVersion] = useState<"baseline" | "modified" | null>(null);
-  const shown = comparison?.revision === revision ? comparison : null;
+  const shown = comparison;
+  const stale = comparison && comparison.revision !== revision;
+  const differentEnvironment = Boolean(baseline && baseline.scopeKey !== scopeKey);
 
   function clearResults() { setComparison(null); setError(""); setNotice(""); }
 
   async function capture() {
-    if (!response || busy) return;
+    if (!response || inFlight.current) return;
+    inFlight.current = true;
     setBusy("capture");
     setError("");
     try {
       validateRegressionSnapshot(response);
-      const identity = await fingerprint(buildRequest());
+      const identity = await fingerprint(buildRequest(), scopeKey);
       clearResults();
-      setBaseline({ fingerprint: identity, response });
+      setBaseline({ fingerprint: identity, response, scopeKey });
       setNotice(baseline ? "Trusted baseline replaced." : "Trusted baseline captured.");
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not save the baseline.");
     } finally {
+      inFlight.current = false;
       setBusy(null);
     }
   }
 
   async function compare() {
-    if (!baseline || busy) return;
+    if (!baseline || readOnly || inFlight.current) return;
+    inFlight.current = true;
     clearResults();
     setBusy("compare");
     try {
       const request = buildRequest();
-      if (await fingerprint(request) !== baseline.fingerprint) {
-        throw new Error("This request differs from the baseline request. Restore its configuration or send the new request and explicitly replace the baseline.");
+      if (await fingerprint(request, scopeKey) !== baseline.fingerprint) {
+        throw new Error("The request or environment differs from the baseline. Restore the original configuration or capture a new baseline.");
       }
-      const captured = await sendPlaygroundRequest(request);
+      const { result: captured, status } = await executePlaygroundRequest(request, workspaceId, environment);
+      if (status === 401 || status === 403) onAccessError?.(status);
       if (captured.kind !== "response") throw new Error(`Request execution error: ${captured.message}`);
       const result = detectRegression(baseline.response, captured, {
         ignoredPaths: ignored.split(/\r?\n/).map((path) => path.trim()).filter(Boolean),
@@ -103,36 +117,40 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not compare the responses.");
     } finally {
+      inFlight.current = false;
       setBusy(null);
     }
   }
 
   async function switchVersion(next: "baseline" | "modified") {
-    if (busy) return;
+    if (readOnly || inFlight.current) return;
+    inFlight.current = true;
     setBusy("version");
     clearResults();
     try {
-      const reply = await sendPlaygroundRequest({ url: `${SANDBOX_ORIGIN}/api/regression/version`, method: "POST", body: { version: next } });
+      const { result: reply, status } = await executePlaygroundRequest({ url: `${SANDBOX_ORIGIN}/api/regression/version`, method: "POST", body: { version: next } }, workspaceId);
+      if (status === 401 || status === 403) onAccessError?.(status);
       if (reply.kind !== "response") throw new Error(`Sandbox version change failed: ${reply.message}`);
       if (reply.statusCode !== 200) throw new Error("Could not switch versions. Restart the sandbox if it was started before the regression routes were added.");
       setVersion(next);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not switch sandbox versions.");
     } finally {
+      inFlight.current = false;
       setBusy(null);
     }
   }
 
-  return <section className="min-w-0 rounded-lg border border-line bg-panel p-3 sm:p-4" aria-labelledby="regression-heading">
-    <h2 id="regression-heading" className="text-[15px] font-semibold">Regression comparison</h2>
-    <p className="mt-1 text-secondary">Send the request above, then capture its response as the trusted baseline.</p>
+  return <section className="min-w-0 rounded-lg border border-line bg-panel p-3 sm:p-4" aria-labelledby={id}>
+    <h2 id={id} className="studio-section-title">Regression comparison</h2>
     <fieldset disabled={busy !== null} className="mt-3 min-w-0 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <Button disabled={!response} onClick={capture}><ScanLine size={15} aria-hidden="true" />{baseline ? "Replace baseline" : "Capture baseline"}</Button>
-        <Button variant="primary" disabled={!baseline} onClick={compare}><GitCompareArrows size={15} aria-hidden="true" />Run and compare</Button>
+        <Button variant="primary" disabled={!baseline || readOnly || differentEnvironment} onClick={compare}><GitCompareArrows size={15} aria-hidden="true" />Run and compare</Button>
         <ConfirmButton disabled={!baseline || busy !== null} title="Clear the trusted baseline?"
           description="Capture another response before running a new comparison." onConfirm={() => { clearResults(); setBaseline(null); }}>Clear baseline</ConfirmButton>
         {baseline && <span className="text-xs text-positive">Trusted baseline captured</span>}
+        {differentEnvironment && <span className="text-xs text-warning">Switch back to the baseline environment or capture a new baseline.</span>}
       </div>
       <div className="grid min-w-0 gap-3 rounded border border-line p-3 text-sm lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <label className="min-w-0">Ignored body fields, one path per line
@@ -152,8 +170,8 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <Button onClick={() => { if (onLoadExample()) clearResults(); }}>Load Sandbox Example</Button>
           {exampleLoaded && <>
-            <Button aria-pressed={version === "baseline"} onClick={() => switchVersion("baseline")}>Use baseline version</Button>
-            <Button aria-pressed={version === "modified"} onClick={() => switchVersion("modified")}>Use modified version</Button>
+            <Button disabled={readOnly} aria-pressed={version === "baseline"} onClick={() => switchVersion("baseline")}>Use baseline version</Button>
+            <Button disabled={readOnly} aria-pressed={version === "modified"} onClick={() => switchVersion("modified")}>Use modified version</Button>
             {version && <span className="text-xs text-secondary">Last selected version: {version}</span>}
           </>}
         </div>
@@ -162,10 +180,13 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
     {busy && <div className="mt-2"><LoadingState>{busy === "capture" ? "Capturing baseline…" : busy === "compare" ? "Running comparison…" : "Switching sandbox version…"}</LoadingState></div>}
     {notice && <p role="status" className="mt-2 text-sm text-positive">{notice}</p>}
     {error && <p role="alert" className="mt-2 break-words text-sm text-negative">{error}</p>}
-    <div className="mt-4 grid min-w-0 gap-3 md:grid-cols-2">
+    {!baseline ? <EmptyState compact title="No baseline yet" icon={<ScanLine size={18} aria-hidden="true" />}>
+      Send the request above and use Capture baseline to save the response for comparison.
+    </EmptyState> : <div className="mt-4 grid min-w-0 gap-3 md:grid-cols-2">
       <ResponseSnapshot title="Baseline" response={baseline?.response} />
       <ResponseSnapshot title="Current" response={shown?.response} />
-    </div>
+    </div>}
+    {stale && <p role="status" className="mt-2 text-warning">Outdated comparison. Run a fresh comparison to review current results.</p>}
     {shown && <div className="mt-4 min-w-0 space-y-2 text-sm">
       <p role="status" className="flex flex-wrap gap-x-4 gap-y-1 rounded bg-background p-3">
         <StatusBadge tone={shown.result.status === "REGRESSION" ? "negative" : shown.result.status === "CHANGED" ? "warning" : "positive"}>{shown.result.status}</StatusBadge>

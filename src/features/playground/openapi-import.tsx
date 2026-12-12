@@ -4,11 +4,12 @@
 
 "use client";
 
+import { studioJsonHeaders } from "@/features/account/account-client";
 import { useRef, useState } from "react";
 import { ArrowUpRight, FileCheck2, FileUp, X } from "lucide-react";
 import type { ImportedOperation } from "@/lib/imports/openApiMapping";
 import { HTTP_METHODS, SANDBOX_ORIGIN } from "./playground-config";
-import { Button, Dropdown, LoadingState, MethodTag } from "./workspace-controls";
+import { Button, Dropdown, LoadingState, MethodTag, Notice } from "./workspace-controls";
 
 export function importedRequestValues(operation: ImportedOperation, server: string) {
   let path = operation.path;
@@ -38,8 +39,9 @@ export function importedRequestValues(operation: ImportedOperation, server: stri
   return { url, queries, headers, bodyText: body === undefined ? "" : JSON.stringify(body, null, 2) };
 }
 
-export function OpenApiImport({ onApply, onReview }: {
+export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessError }: {
   onApply: (operation: ImportedOperation, server: string) => boolean;
+  readOnly?: boolean; onAccessError?: (status: number) => void;
   onReview: (section: "request" | "tests") => void;
 }) {
   const [operations, setOperations] = useState<ImportedOperation[]>([]);
@@ -86,10 +88,11 @@ export function OpenApiImport({ onApply, onReview }: {
     setLoading(true);
     try {
       const response = await fetch("/api/imports/openapi", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: studioJsonHeaders,
         body: JSON.stringify({ source: await file.text(), format: /\.json$/i.test(file.name) ? "json" : "yaml" }),
         signal: controller.signal,
       });
+      if (response.status === 401 || response.status === 403) onAccessError?.(response.status);
       const data: { operations?: ImportedOperation[]; message?: string } = await response.json();
       if (!response.ok || !data.operations?.length) throw new Error(data.message ?? "Could not import the specification.");
       if (controller.signal.aborted) return;
@@ -106,7 +109,10 @@ export function OpenApiImport({ onApply, onReview }: {
 
   return (
     <section className="mx-auto min-w-0 max-w-5xl" aria-labelledby="openapi-heading">
-      <h1 id="openapi-heading" className="mb-3 text-lg font-semibold tracking-tight">OpenAPI Import</h1>
+      <header className="mb-4 space-y-1 border-b border-line pb-3">
+        <h1 id="openapi-heading" className="studio-page-title">OpenAPI Import</h1>
+        <p className="text-secondary">Import a specification, then choose an endpoint to populate its request and test rules.</p>
+      </header>
       <div className="space-y-3 rounded-lg border border-line bg-panel p-4">
       <div data-openapi-dropzone
         onDragEnter={(event) => {
@@ -127,25 +133,24 @@ export function OpenApiImport({ onApply, onReview }: {
           setDragging(false);
           void upload(event.dataTransfer.files);
         }}
-        className={`grid min-h-48 min-w-0 content-center justify-items-center gap-2 rounded-lg border border-dashed p-5 text-center sm:min-h-54 sm:p-6 ${dragging
+        className={`grid min-h-32 min-w-0 content-center justify-items-center gap-2 rounded-md border border-dashed p-4 text-center sm:min-h-40 ${dragging
           ? "border-accent bg-active" : "border-control bg-background"}`}>
         <FileUp aria-hidden="true" size={23} strokeWidth={1.6} className="text-accent-ink" />
         <p className="font-semibold">Drop an OpenAPI specification here</p>
         <p className="text-xs text-secondary">OpenAPI 3.0 or 3.1 · JSON or YAML · Up to 128 KiB</p>
-        <Button onClick={() => fileInput.current?.click()}>{fileName ? "Replace file" : "Choose file"}</Button>
+        <Button variant="outline" onClick={() => fileInput.current?.click()}>{fileName ? "Replace file" : "Choose file"}</Button>
         <input ref={fileInput} type="file" aria-label="OpenAPI specification file" accept=".json,.yaml,.yml" hidden onChange={(event) => {
           if (event.currentTarget.files) void upload(event.currentTarget.files);
           event.currentTarget.value = "";
         }} />
       </div>
-      <p className="text-secondary">After import, select an endpoint to populate its request and test rules. You can review both before running anything.</p>
       {fileName && <div className="flex min-w-0 items-center gap-2 rounded-md border border-line px-2 py-1">
         <FileCheck2 size={15} aria-hidden="true" className="shrink-0 text-secondary" />
         <span className="min-w-0 flex-1 wrap-anywhere">{fileName}</span>
         <Button variant="quiet" aria-label="Remove file" title="Remove file" onClick={removeFile}><X size={15} aria-hidden="true" /></Button>
       </div>}
       {loading && <LoadingState>Importing specification…</LoadingState>}
-      {error && <p role="alert" className="wrap-anywhere text-negative">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
       {operation && (
         <div className="min-w-0 space-y-3 border-t border-line pt-3">
           <p role="status" className="wrap-anywhere text-positive">Imported {operations.length} {operations.length === 1 ? "endpoint" : "endpoints"}.</p>
@@ -163,10 +168,11 @@ export function OpenApiImport({ onApply, onReview }: {
                 onChange={(value) => { setServerIndex(Number(value)); setApplied(false); }}
                 options={operation.servers.map((item, i) => ({ value: String(i), label: item }))} />
             </div>}
-            <Button variant="primary" disabled={loading || !HTTP_METHODS.some((method) => method === operation.method)} onClick={() => {
+            <Button variant="primary" disabled={loading || readOnly || !HTTP_METHODS.some((method) => method === operation.method)} onClick={() => {
               if (onApply(operation, server)) setApplied(true);
             }}>Use endpoint <ArrowUpRight size={14} aria-hidden="true" /></Button>
           </div>
+          {readOnly && <p className="text-secondary">An editor role is required to open this endpoint as a draft.</p>}
           {applied && <p role="status" className="wrap-anywhere text-positive">Applied {operation.method} {operation.path}. <button type="button" className="cursor-pointer underline" onClick={() => onReview("request")}>Review request</button> or <button type="button" className="cursor-pointer underline" onClick={() => onReview("tests")}>review test rules</button>.</p>}
           {operation.description && <p className="wrap-anywhere">{operation.description}</p>}
           <p className="text-secondary">Documented responses: <code>{operation.responseStatuses.join(", ") || "none"}</code>. Review expected statuses in Tests.</p>

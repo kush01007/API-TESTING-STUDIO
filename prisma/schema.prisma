@@ -1,4 +1,4 @@
-// Purpose: Defines the saved workspace and relational foundations for later execution history.
+// Purpose: Defines platform accounts, sessions, saved workspaces and future execution history.
 
 generator client {
   provider = "prisma-client"
@@ -32,52 +32,172 @@ enum ResultStatus {
   SKIPPED
 }
 
+enum AccountTokenPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum WorkspaceType {
+  PERSONAL
+  TEAM
+}
+
+enum WorkspaceRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+enum WorkspaceInvitationStatus {
+  PENDING
+  ACCEPTED
+  CANCELLED
+}
+
 model User {
-  id        String    @id @default(uuid()) @db.Uuid
-  email     String    @unique @db.VarChar(320)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  projects  Project[]
+  id              String    @id @default(uuid()) @db.Uuid
+  email           String    @unique @db.VarChar(320)
+  name            String    @db.VarChar(100)
+  passwordHash    String?   @db.VarChar(255)
+  googleSubject   String?   @unique @db.VarChar(255)
+  emailVerifiedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  workspaceMemberships WorkspaceMember[]
+  workspaceInvitations WorkspaceInvitation[]
+  workspaceActivity    WorkspaceActivity[]
+  environmentSelections EnvironmentSelection[]
+  sessions        Session[]
+  accountTokens   AccountToken[]
+}
+
+model AccountToken {
+  userId    String              @db.Uuid
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   AccountTokenPurpose
+  email     String              @db.VarChar(320)
+  tokenHash String              @unique @db.Char(64)
+  createdAt DateTime             @default(now())
+  expiresAt DateTime
+
+  @@id([userId, purpose])
+  @@index([expiresAt])
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique @db.Char(64)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Workspace {
+  id          String                @id @default(uuid()) @db.Uuid
+  name        String                @db.VarChar(100)
+  type        WorkspaceType
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  members     WorkspaceMember[]
+  invitations WorkspaceInvitation[]
+  activity    WorkspaceActivity[]
+  projects    Project[]
+}
+
+model WorkspaceMember {
+  workspaceId String        @db.Uuid
+  userId      String        @db.Uuid
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        WorkspaceRole
+  createdAt   DateTime      @default(now())
+
+  @@id([workspaceId, userId])
+  @@index([userId])
+}
+
+model WorkspaceInvitation {
+  id          String                    @id @default(uuid()) @db.Uuid
+  workspaceId String                    @db.Uuid
+  workspace   Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  email       String                    @db.VarChar(320)
+  role        WorkspaceRole
+  invitedById String?                   @db.Uuid
+  invitedBy   User?                     @relation(fields: [invitedById], references: [id], onDelete: SetNull)
+  tokenHash   String                    @unique @db.Char(64)
+  status      WorkspaceInvitationStatus @default(PENDING)
+  createdAt   DateTime                  @default(now())
+  sentAt      DateTime                  @default(now())
+  expiresAt   DateTime
+  resolvedAt  DateTime?
+
+  @@index([workspaceId, status, createdAt])
+}
+
+model WorkspaceActivity {
+  id           String     @id @default(uuid()) @db.Uuid
+  workspaceId  String     @db.Uuid
+  workspace    Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  actorId      String?    @db.Uuid
+  actor        User?      @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action       String     @db.VarChar(24)
+  resourceType String     @db.VarChar(24)
+  resourceId   String     @db.Uuid
+  createdAt    DateTime   @default(now())
+
+  @@index([workspaceId, createdAt, id])
 }
 
 model Project {
   id           String        @id @default(uuid()) @db.Uuid
-  ownerId      String?       @db.Uuid
-  owner        User?         @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  workspaceId  String?       @db.Uuid
+  workspace    Workspace?    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   name         String        @db.VarChar(100)
   description  String        @default("") @db.VarChar(500)
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   collections  Collection[]
+  requests     SavedRequest[]
   environments Environment[]
   suites       TestSuite[]
   workflows    Workflow[]
   runs         TestRun[]
 
-  @@index([ownerId, name])
+  @@index([workspaceId, name])
 }
 
 model Collection {
   id        String         @id @default(uuid()) @db.Uuid
   projectId String         @db.Uuid
+  parentCollectionId String? @db.Uuid
   project   Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parent    Collection?    @relation("CollectionTree", fields: [parentCollectionId, projectId], references: [id, projectId], onDelete: Cascade)
+  children  Collection[]   @relation("CollectionTree")
   name      String         @db.VarChar(100)
   createdAt DateTime       @default(now())
   updatedAt DateTime       @updatedAt
   requests  SavedRequest[]
 
+  @@unique([id, projectId])
+  @@index([parentCollectionId, projectId, name])
   @@index([projectId, name])
 }
 
 model SavedRequest {
   id           String               @id @default(uuid()) @db.Uuid
-  collectionId String               @db.Uuid
-  collection   Collection           @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  projectId    String               @db.Uuid
+  project      Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  collectionId String?              @db.Uuid
+  collection   Collection?          @relation(fields: [collectionId, projectId], references: [id, projectId], onDelete: Cascade)
   name         String               @db.VarChar(100)
-  method       HttpMethod
-  url          String               @db.VarChar(4096)
-  timeoutMs    Int                  @default(10000)
-  config       Json
+  method       HttpMethod?
+  url          String?              @db.VarChar(4096)
+  timeoutMs    Int?
+  config       Json?
   createdAt    DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
   testCases    TestCase[]
@@ -85,6 +205,7 @@ model SavedRequest {
   baselines    RegressionBaseline[]
 
   @@index([collectionId, name])
+  @@index([projectId, name])
 }
 
 model Environment {
@@ -96,8 +217,21 @@ model Environment {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   runs      TestRun[]
+  selections EnvironmentSelection[]
 
   @@unique([projectId, name])
+  @@unique([id, projectId])
+}
+
+model EnvironmentSelection {
+  userId        String      @db.Uuid
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId     String      @db.Uuid
+  environmentId String      @db.Uuid
+  environment   Environment @relation(fields: [environmentId, projectId], references: [id, projectId], onDelete: Cascade)
+
+  @@id([userId, projectId])
+  @@index([environmentId, projectId])
 }
 
 model TestSuite {

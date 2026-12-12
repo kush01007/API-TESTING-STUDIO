@@ -12,7 +12,7 @@ The application's backend HTTP endpoints use Next.js Route Handlers under `src/a
 
 ## Implemented Development Endpoints
 
-The Playground opens at `http://localhost:3000/` with `npm run dev`. Start the separate sandbox with `npm run sandbox`. In OpenAPI Import, drop or choose an OpenAPI 3.0 or 3.1 JSON or YAML file up to 128 KiB. **Use endpoint** opens the API Workspace with the imported request. Select **Tests** there to inspect the imported test rules. These routes accept `Content-Type: application/json` and return `404` outside development. Execution targets are restricted to the `http://127.0.0.1:4000` origin. Redirect responses are captured without following them.
+The Playground opens at `http://localhost:3000/` after sign-in and email verification. Start the separate sandbox with `npm run sandbox`. In OpenAPI Import, drop or choose an OpenAPI 3.0 or 3.1 JSON or YAML file up to 128 KiB. **Use endpoint** opens the API Workspace with the imported request. Select **Tests** there to inspect the imported test rules. These routes require a verified studio session, a same-origin request with `X-Studio-Request: 1`, and `Content-Type: application/json`. They return `404` outside development. Execution targets are restricted to the `http://127.0.0.1:4000` origin. Redirect responses are captured without following them.
 
 | Method and path | JSON request | HTTP `200` response |
 |---|---|---|
@@ -85,7 +85,7 @@ Use **Add to Chain** from the API Workspace to copy the active request into a ne
 | Create order | `POST /api/orders` with Bearer `{{token}}` and JSON `{"productId":"{{productId}}","quantity":1}` | 201 | Extract `body.id` into `orderId` |
 | Read order | `GET /api/orders/{{orderId}}` with Bearer `{{token}}` | 200 | The returned `id` is checked to be a number |
 
-Each step takes `id`, `name`, `request`, `assertions`, and optional `extract` entries such as `{"name":"location","path":"headers.location"}`. Body paths use dots and numeric array indexes. Header names are case-insensitive. Use `{{name}}` in URL paths, queries, header values, Auth fields, and JSON values. A placeholder that occupies an entire JSON value keeps its original type. Variable names are unique within a run, and each run starts empty. Sensitive variables and credentials are masked in returned previews.
+Each step takes `id`, `name`, `request`, `assertions`, and optional `extract` entries such as `{"name":"location","path":"headers.location"}`. Body paths use dots and numeric array indexes. Header names are case-insensitive. Use `{{name}}` in URL paths, queries, header values, Auth fields, and JSON values. A placeholder that occupies an entire JSON value keeps its original type. Optional environment values are available to the first step. Runtime names are unique within a run and shadow matching environment names. Sensitive variables and credentials are masked in returned previews.
 
 Chains accept 1–10 steps, up to 12 assertions and 10 extractions per step, a 32 KiB configuration, and a total timeout of 1–60,000 ms. Set the expected status in each step and add body, type, required-field, JSON Schema, or response-time assertions under **Additional response assertions**. The route returns `200` for a completed run, including one that stopped on `FAIL` or `ERROR`. Later steps are `SKIPPED`. Invalid configuration returns `400`. The sandbox keeps at most 100 orders in memory, and restarting it clears them.
 
@@ -102,27 +102,75 @@ The comparison sorts object keys and compares arrays by position. Status or body
 
 Choose **Load Sandbox Example**, select the baseline version, then **Send** and **Capture baseline**. Select the modified version and choose **Run and compare**. The product still returns `200`. The price changes from number to string, stock is removed, and category is added. The version is shared by the running sandbox and resets when the sandbox restarts.
 
-## Persistent development workspace
+## Platform account endpoints
 
-These routes accept loopback, same-origin requests in Next.js development with `WORKSPACE_PERSISTENCE_ENABLED=true`. Start the default dev command from the [database setup guide](DATABASE.md). Requests that write data use `Content-Type: application/json`. Opening or saving a request never executes it.
+Configure the database and enable workspace persistence before registering. Development accepts the browser's loopback origin. Production uses a canonical HTTPS `APP_URL` matching `STUDIO_ORIGIN`. Account POST and PATCH routes require the exact `Origin` and `X-Studio-Request: 1`. JSON account inputs have an 8 KiB body limit. Google delivers its GET callback with state and a signed browser challenge.
+
+| Method and path | Input | Success |
+|---|---|---|
+| `POST /api/auth/signup` | `name`, `email`, `password`, `confirmPassword` | `201` with `{ user: { id, name, email } }` and a session cookie |
+| `POST /api/auth/login` | `email`, `password` | `200` with the public user and a rotated session cookie |
+| `GET /api/auth/session` | Session cookie | `200` with the public user and `emailVerified`. The verification waiting page polls this route. |
+| `POST /api/auth/logout` | Session cookie if present | `204` after deleting the session and clearing the cookie |
+| `POST /api/auth/google/start` | `intent: "login"`, or `"link"` with current `password` and a verified session | `200` with the Google authorization URL and challenge cookie |
+| `GET /api/auth/google/callback` | Google code and state, or a cancellation response | `303` to a studio page after exchange, cancellation or error |
+| `POST /api/auth/verify-email` | `token` from the link fragment, plus a matching session or the account password | `200` after verifying the address, `410` for an expired link, or `422` for an invalid or used link. The response has no session cookie. |
+| `POST /api/auth/resend-verification` | Session cookie | `200` with resend cooldown seconds on acceptance, or `429` with `Retry-After` during cooldown |
+| `POST /api/auth/correct-email` | Unverified, unlinked password session, replacement `email` and current `password` | `200` with the new email and resend cooldown after revoking old links and requesting a fresh one. An unavailable address returns `409`. |
+| `POST /api/auth/forgot-password` | `email` | Generic `202` when delivery is configured, regardless of account existence or sign-in method |
+| `POST /api/auth/reset-password` | `token`, `password`, `confirmPassword` | `200` after consuming the token, updating the password and revoking sessions |
+| `GET /api/auth/profile` | Session cookie | `200` with the account name, email, verification state and connected methods |
+| `PATCH /api/auth/profile` | Session cookie and `name` | `200` with the updated public user |
+| `POST /api/auth/change-password` | Session cookie, `currentPassword`, `password`, `confirmPassword` | `200` after updating the password and revoking sessions |
+| `POST /api/auth/logout-all` | Session cookie | `204` after revoking all of that user's sessions |
+
+The link pages `/verify-email/confirm` and `/reset-password` do not consume tokens when opened by GET. The reset action uses `400` for invalid, expired or used reset tokens. Account responses also use `400` for invalid input, `401` for bad credentials or an invalid session, `403` for forbidden actions, `409` for conflicts, `413` for an oversized body, `415` for an unsupported content type, `429` for throttling and `503` for unavailable services. Session tokens are delivered only in HttpOnly cookies. [Authentication architecture and setup](AUTHENTICATION.md)
+
+## Persistent workspace
+
+These routes require `WORKSPACE_PERSISTENCE_ENABLED=true`, a session for a verified account and the studio's origin policy. Writes use `Content-Type: application/json`, the exact `Origin` and `X-Studio-Request: 1`. Opening or saving a request never executes it. [Database setup](DATABASE.md)
+
+Supply `X-Studio-Workspace` on projects, collections and saved request routes to select a team. Omitting it selects the signed-in account's personal workspace. The selected ID is checked against membership. Workspace-scoped Playground calls use the same header and resolve permissions on each call. Owners and Editors can execute. Viewers can browse and generate test previews.
 
 | Path | Methods | Input and response |
 |---|---|---|
-| `/api/workspace/projects` | GET, POST, PATCH, DELETE | GET returns `{ projects }` with collection and request summaries. POST accepts `name` and optional `description`. PATCH also requires `projectId`. DELETE uses `projectId`. |
-| `/api/workspace/collections` | POST, PATCH, DELETE | Supply `projectId` for all operations, `name` for create and rename, and `collectionId` for rename or delete. |
-| `/api/workspace/requests` | GET, POST, PATCH, DELETE | GET takes `projectId`, `collectionId`, and `requestId` as query parameters and returns a scrubbed saved request. POST takes `projectId`, `collectionId`, and either `name` plus `draft`, or `sourceId` to duplicate within the collection. PATCH requires all three IDs, `name`, and `draft`. DELETE takes the three IDs. |
+| `/api/workspace/projects` | GET, POST, PATCH, DELETE | GET returns `{ projects }` with project-level requests and a recursive folder/request summary. POST accepts `name` and optional `description`. PATCH also requires `projectId`. DELETE uses `projectId`. |
+| `/api/workspace/collections` | POST, PATCH, DELETE | Supply `projectId` for all operations, `name` for create and rename, and `collectionId` for rename or delete. POST and PATCH may also take `parentCollectionId` (null or omitted for project root); parent and child must belong to the same project, and cycles are rejected. |
+| `/api/workspace/requests` | GET, POST, PATCH, DELETE | GET takes `projectId`, optional `collectionId` (omit or null for project-level requests), and `requestId`; it returns a scrubbed request with its `revision` and `incomplete` state. POST takes `projectId`, optional `collectionId`, and either `name` with an optional validated `draft` (omitting it creates a persisted incomplete request), or `sourceId` to duplicate within the same project/folder. PATCH requires `projectId`, optional `collectionId`, `requestId`, and `name` plus validated `draft`. Send the saved `revision` on PATCH to receive HTTP 409 if the record changed. POST and PATCH return the ID and new revision. DELETE takes the same resource scope. |
 
-Writes return `{ id }` with status `201` for creation and duplication, or `200` otherwise. The routes return `400` for invalid input, `403` for disallowed origins, `404` when disabled or the scoped resource is missing, `409` for a database conflict, `413` for a request body greater than 64 KiB, `415` for an unsupported content type, and `503` when the database is unavailable.
+Writes return `{ id }` with status `201` for creation and duplication, or `200` otherwise. The routes return `400` for invalid input, `401` for a missing or invalid session, `403` for failed same-origin checks, `404` when disabled or the scoped resource is unavailable to the account, `409` for a database conflict, `413` for a request body greater than 64 KiB, `415` for an unsupported content type, and `503` when the database is unavailable.
 
-A saved draft has `method`, `url`, `timeoutMs`, and `config`. The configuration has ordered `headers` and `queries` arrays of `{ key, value }` entries, an optional JSON `body`, and `auth`. Auth stores `{ type }` and, for an API key, its `location` and `name`. Recognized credential values are blanked or omitted and the response marks `config.needsSecrets` when values may need re-entry. Scope checks also require the root project to be ownerless while platform accounts are pending.
+A saved draft has `method`, `url`, `timeoutMs`, and `config`. The configuration has ordered `headers` and `queries` arrays of `{ key, value }` entries, an optional JSON `body`, and `auth`. Auth stores `{ type }` and, for an API key, its `location` and `name`. Recognized credential values are blanked or omitted and the response marks `config.needsSecrets` when values may need re-entry. The project must belong to the authorized workspace, and nested resources must match the supplied parent IDs.
+
+### Team administration and invitations
+
+| Path | Methods | Input and response |
+|---|---|---|
+| `/api/workspace/teams` | GET, POST, PATCH, DELETE | GET lists `{ workspaces }`, or returns settings with members and the owner's pending invitations for query `workspaceId`. POST takes `name` and creates a team with the caller as Owner. Owner PATCH takes `workspaceId` and `name`. Owner DELETE takes `workspaceId` and removes its subtree. |
+| `/api/workspace/members` | PATCH, DELETE | Owner PATCH accepts `workspaceId`, `memberId` and `role` (`EDITOR` or `VIEWER`). Owner DELETE accepts `workspaceId` and `memberId`. DELETE with only `workspaceId` lets a non-owner leave. |
+| `/api/workspace/invitations` | POST, PATCH, DELETE | Owner POST accepts `workspaceId`, `email` and `role`. PATCH resends with `workspaceId` and `invitationId`, rotating the old token. DELETE cancels the same pending invitation. Send operations return a safe invitation summary and `acceptedByProvider`. |
+| `/api/workspace/invitation-context` | POST, GET, PATCH, DELETE | POST stages `{ token }` after a same-origin check. GET previews an invitation to a verified matching recipient without consuming it. PATCH explicitly accepts it for that account and returns `{ id }` for the workspace. DELETE dismisses the browser's pending context. |
+| `/api/workspace/activity` | GET | Query `workspaceId` and optionally `after` for `{ items, next }`. Member-only, 25 records per page. |
+
+Invitations expire after seven days. Missing or non-live invitation tokens return `410` after authentication. A wrong or unverified account receives `403`. Duplicate membership or an active invitation returns `409`. Rate limits return `429` with `Retry-After`. Brevo acceptance confirms submission only. The API never returns the raw invitation token or its hash in a settings or activity response.
+
+### Project environments
+
+`/api/workspace/environments` uses the same verified-session and workspace-scope rules as saved resources. Owners and Editors manage environments. Viewers can inspect metadata and make selections for themselves. Supply the project ID on every operation.
+
+| Method | Input and response |
+|---|---|
+| `GET` | Query `projectId` to return `{ environments, activeId }`. Add `environmentId` for details and masked variables. |
+| `POST` | Body `{ projectId, name, variables? }` creates an environment. Send `sourceId` with a new name to duplicate an environment and omit its secret values. |
+| `PATCH` | Body `{ projectId, environmentId, name, variables, revision }` replaces the saved variable set. Get `revision` from the last read's `updatedAt`. Stale edits return `409`. |
+| `PUT` | Body `{ projectId, environmentId }` updates the caller's selection. Use `null` to select No Environment. |
+| `DELETE` | Body `{ projectId, environmentId }` deletes the environment and clears its selections. |
+
+The editor submits each variable as `{ id?, name, type, enabled, value? }`. Names start with a letter or underscore, contain at most 64 characters, and are unique within the environment. Values can contain up to 2,048 characters. An environment can contain up to 50 variables within the 64 KiB request limit. Text accepts `""`. For a Secret row omit `value` to retain its existing ciphertext, or supply a non-empty replacement. Reads show its ID, name, type, enabled state and `configured` flag.
+
+To execute a template with an environment, send `X-Studio-Workspace`, `X-Studio-Project`, and `X-Studio-Environment` to the existing playground routes. The browser also sends `X-Studio-Environment-Revision` so a recently changed environment requires review before execution. The server loads the environment for each request. A role or scope failure blocks execution. All resolved URLs must still target `http://127.0.0.1:4000`. Generation previews do not decrypt secrets. Format and boundary rules on secret-backed sample fields require a separate public fixture value.
 
 ## Planned Endpoints
-
-### Authentication (`src/app/api/auth/`)
-
-| Endpoint Path | Status | Intended Responsibility |
-|---|---|---|
-| `/api/auth/*` (provider-specific routes) | **Planned** | User authentication, session lifecycle, and sign-in/sign-up callbacks once the authentication strategy is finalized. |
 
 ### Projects (`src/app/api/projects/`)
 
@@ -144,13 +192,6 @@ A saved draft has `method`, `url`, `timeoutMs`, and `config`. The configuration 
 |---|---|---|
 | `/api/endpoints` | **Planned** | List API endpoint definitions and create a new endpoint definition. |
 | `/api/endpoints/[endpointId]` | **Planned** | Retrieve, update, or delete a specific API endpoint definition. |
-
-### Environments (`src/app/api/environments/`)
-
-| Endpoint Path | Status | Intended Responsibility |
-|---|---|---|
-| `/api/environments` | **Planned** | List environment configurations and create a new environment variable set. |
-| `/api/environments/[environmentId]` | **Planned** | Retrieve, update, or delete a specific environment configuration. |
 
 ### Test Cases (`src/app/api/test-cases/`)
 

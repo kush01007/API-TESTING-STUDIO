@@ -1,41 +1,47 @@
 /** Purpose: Provides accessible workspace controls, HTTP tags, and execution badges. */
 
-import { Check, ChevronDown, ChevronRight, Eye, EyeOff, LoaderCircle } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Ellipsis, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { HTTP_METHODS } from "./playground-config";
+import { WorkspaceTooltip } from "./workspace-tooltip";
 
-export function Button({ variant = "secondary", className = "", type = "button", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "quiet";
+export function Button({ variant = "secondary", className = "", type = "button", title, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: "primary" | "secondary" | "outline" | "quiet" | "danger";
 }) {
-  const style = { primary: "studio-primary", secondary: "studio-button", quiet: "studio-quiet" }[variant];
-  return <button type={type} className={`${style} ${className}`} {...props} />;
+  const style = { primary: "studio-primary", secondary: "studio-button", outline: "studio-outline", quiet: "studio-quiet", danger: "studio-danger" }[variant];
+  const anchor = useRef<HTMLButtonElement>(null);
+  const tipId = useId();
+  return <><button ref={anchor} type={type} className={`${style} ${className}`} {...props}
+    aria-describedby={[props["aria-describedby"], title && tipId].filter(Boolean).join(" ") || undefined} />
+    {title && <WorkspaceTooltip anchor={anchor} id={tipId} text={title} />}</>;
 }
 
 export function MethodTag({ method }: { method: string }) {
   return <span data-method={method} className="studio-method shrink-0 font-mono text-xs font-semibold">{method}</span>;
 }
 
-interface Choice<T extends string> { value: T; label: string; content?: ReactNode }
+interface Choice<T extends string> { value: T; label: string; content?: ReactNode; danger?: boolean }
 
-function menuPosition(trigger: HTMLButtonElement | null, count: number) {
+function menuPosition(trigger: HTMLButtonElement | null, count: number, alignRight: boolean) {
   if (!trigger?.getClientRects().length) return null;
   const box = trigger.getBoundingClientRect();
   if (box.bottom <= 0 || box.top >= window.innerHeight) return null;
-  const width = Math.min(Math.max(box.width, 150), window.innerWidth - 16);
+  const width = Math.min(Math.max(box.width, alignRight ? 176 : 150), window.innerWidth - 16);
   const bottom = window.innerHeight - box.bottom - 9;
   const desiredHeight = Math.min(280, count * 34 + 10);
   const above = bottom < desiredHeight && box.top > bottom;
   const height = Math.min(desiredHeight, Math.max(0, above ? box.top - 9 : bottom));
-  return { left: Math.max(8, Math.min(box.left, window.innerWidth - width - 8)),
-    top: above ? box.top - height - 4 : box.bottom + 4, width, height };
+  return { left: Math.max(8, Math.min(alignRight ? box.right - width : box.left, window.innerWidth - width - 8)),
+    top: above ? box.top - height - 4 : box.bottom + 4, width, height, container: trigger.closest("dialog[open]") ?? document.body };
 }
 
-export function Dropdown<T extends string>({ label, value, options, onChange, disabled, className = "", prefix }: {
+function Menu<T extends string>({ label, value, options, onChange, disabled, className = "", prefix, action = false, triggerText }: {
   label: string; value: T; options: readonly Choice<T>[];
-  onChange: (value: T) => void; disabled?: boolean; className?: string; prefix?: ReactNode;
+  onChange: (value: T) => void; disabled?: boolean; className?: string; prefix?: ReactNode; action?: boolean; triggerText?: string;
 }) {
   const id = useId();
+  const tipId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const initial = useRef(0);
@@ -46,7 +52,7 @@ export function Dropdown<T extends string>({ label, value, options, onChange, di
   function open(reverse = false) {
     initial.current = Math.max(0, options.findIndex((option) => option.value === value));
     if (!selected && reverse) initial.current = options.length - 1;
-    setPosition(menuPosition(trigger.current, options.length));
+    setPosition(menuPosition(trigger.current, options.length, action));
   }
 
   function close(restoreFocus = false) {
@@ -65,7 +71,7 @@ export function Dropdown<T extends string>({ label, value, options, onChange, di
     }
     function moved(event: Event) {
       if (event.target instanceof Node && activeMenu?.contains(event.target)) return;
-      setPosition(menuPosition(trigger.current, options.length));
+      setPosition(menuPosition(trigger.current, options.length, action));
     }
     document.addEventListener("pointerdown", outside);
     window.addEventListener("resize", moved);
@@ -75,7 +81,7 @@ export function Dropdown<T extends string>({ label, value, options, onChange, di
       window.removeEventListener("resize", moved);
       window.removeEventListener("scroll", moved, true);
     };
-  }, [isOpen, options.length]);
+  }, [isOpen, options.length, action]);
 
   function handleMenuKey(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape" || event.key === "Tab") {
@@ -102,9 +108,10 @@ export function Dropdown<T extends string>({ label, value, options, onChange, di
   }
 
   return <>
-    <button type="button" ref={trigger} aria-label={`${label}: ${selected?.label ?? "Choose"}`} aria-haspopup="menu"
+    <button type="button" ref={trigger} aria-label={action ? label : `${label}: ${selected?.label ?? "Choose"}`} aria-haspopup="menu"
+      aria-describedby={isOpen ? undefined : tipId}
       aria-controls={position ? id : undefined} aria-expanded={position !== null} disabled={disabled || options.length === 0}
-      className={`studio-control inline-flex cursor-pointer items-center gap-2 text-left enabled:hover:bg-hover ${className}`}
+      className={`${action ? "studio-quiet" : "studio-control inline-flex cursor-pointer items-center gap-2 text-left enabled:hover:bg-hover"} ${className}`}
       onClick={() => position ? close() : open()}
       onKeyDown={(event) => {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -112,22 +119,36 @@ export function Dropdown<T extends string>({ label, value, options, onChange, di
           open(event.key === "ArrowUp");
         }
       }}>
-      {prefix}
-      <span className="min-w-0 flex-1 truncate">{selected?.content ?? selected?.label ?? "Choose"}</span>
-      <ChevronDown aria-hidden="true" size={14} className="shrink-0 text-muted" />
+      {action ? <>{triggerText && <span>{triggerText}</span>}<Ellipsis size={16} aria-hidden="true" /></> : <>
+        {prefix}<span className="min-w-0 flex-1 truncate">{selected?.content ?? selected?.label ?? "Choose"}</span>
+        <ChevronDown aria-hidden="true" size={14} className="shrink-0 text-muted" />
+      </>}
     </button>
+    <WorkspaceTooltip anchor={trigger} text={isOpen || disabled ? undefined : action || !selected ? label : selected.label} id={tipId} />
     {position && createPortal(<div ref={menu} id={id} role="menu" aria-label={label}
       style={{ left: position.left, top: position.top, width: position.width, maxHeight: position.height }}
-      className="fixed z-50 overflow-auto rounded-md border border-control bg-raised p-1 text-foreground shadow-md"
+      className="studio-menu fixed z-50 overflow-auto"
       onKeyDown={handleMenuKey}>
-      {options.map((option) => <button key={option.value} type="button" role="menuitemradio" aria-checked={option.value === value} tabIndex={-1} title={option.label}
-        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded px-2 text-left text-[13px] hover:bg-hover focus:bg-hover aria-checked:font-semibold aria-checked:text-accent-ink"
+      {options.map((option) => <button key={option.value} type="button" role={action ? "menuitem" : "menuitemradio"} aria-checked={action ? undefined : option.value === value} tabIndex={-1}
+        className={`flex min-h-8 w-full cursor-pointer items-center gap-2 rounded px-2 py-1 text-left text-[13px] hover:bg-hover focus:bg-hover aria-checked:font-semibold aria-checked:text-accent-ink ${option.danger ? "text-negative" : ""}`}
         onClick={() => { onChange(option.value); close(true); }}
-      ><span className="min-w-0 flex-1 truncate">{option.content ?? option.label}</span>
-        {option.value === value && <Check aria-hidden="true" size={14} className="shrink-0 text-accent-ink" />}
+      ><span className="min-w-0 flex-1 wrap-anywhere">{option.content ?? option.label}</span>
+        {!action && option.value === value && <Check aria-hidden="true" size={14} className="shrink-0 text-accent-ink" />}
       </button>)}
-    </div>, document.body)}
+    </div>, position.container)}
   </>;
+}
+
+export function Dropdown<T extends string>(props: {
+  label: string; value: T; options: readonly Choice<T>[]; onChange: (value: T) => void; disabled?: boolean; className?: string; prefix?: ReactNode;
+}) { return <Menu {...props} />; }
+
+export type MenuAction = { label: string; run: () => void; danger?: boolean };
+
+export function ActionMenu({ label, actions, className, triggerText }: { label: string; actions: readonly MenuAction[]; className?: string; triggerText?: string }) {
+  return <Menu action label={label} value="" className={className} triggerText={triggerText}
+    options={actions.map(({ label, danger }) => ({ value: label, label, danger }))}
+    onChange={(selected) => actions.find(({ label }) => label === selected)?.run()} />;
 }
 
 const methods = HTTP_METHODS.map((method) => ({ value: method, label: method, content: <MethodTag method={method} /> }));
@@ -197,8 +218,22 @@ export function ExecutionBadge({ status }: { status: "PASS" | "FAIL" | "ERROR" |
   return <StatusBadge tone={{ PASS: "positive", FAIL: "negative", ERROR: "warning", SKIPPED: "neutral" }[status] as keyof typeof tones}>{status}</StatusBadge>;
 }
 
-export function EmptyState({ children }: { children: ReactNode }) {
-  return <p className="grid min-h-32 place-content-center px-3 py-6 text-center text-secondary">{children}</p>;
+export function EmptyState({ children, title, icon, action, compact }: {
+  children?: ReactNode; title?: string; icon?: ReactNode; action?: ReactNode; compact?: boolean;
+}) {
+  return <div className={`grid min-w-0 justify-items-center gap-2 text-center ${compact ? "px-2 py-4" : "min-h-32 content-center px-4 py-8"}`}>
+    {icon && <span aria-hidden="true" className="text-muted">{icon}</span>}
+    {title && <p className="font-semibold text-foreground">{title}</p>}
+    {children && <p className="max-w-md text-secondary">{children}</p>}
+    {action && <div className="mt-1 flex flex-wrap justify-center gap-2">{action}</div>}
+  </div>;
+}
+
+export function Notice({ tone = "info", children, action }: { tone?: "info" | "success" | "error"; children: ReactNode; action?: ReactNode }) {
+  const color = { info: "border-line bg-panel text-secondary", success: "border-line bg-positive-bg text-positive", error: "border-line bg-negative-bg text-negative" }[tone];
+  return <div role={tone === "error" ? "alert" : "status"} className={`flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs ${color}`}>
+    <span className="min-w-0 flex-1 wrap-anywhere">{children}</span>{action}
+  </div>;
 }
 
 export function LoadingState({ children }: { children: ReactNode }) {
@@ -221,12 +256,12 @@ export function ConfirmButton({ children, title, description, onConfirm, disable
   const id = useId();
   return <>
     <Button variant="quiet" disabled={disabled} onClick={() => dialog.current?.showModal()}>{children}</Button>
-    <dialog ref={dialog} aria-labelledby={id} className="fixed inset-0 m-auto w-[calc(100%-1.5rem)] max-w-sm rounded-lg border border-control bg-raised p-4 text-foreground shadow-lg backdrop:bg-black/45">
+    <dialog ref={dialog} aria-labelledby={id} className="studio-dialog max-w-sm">
       <h3 id={id} className="text-base font-semibold">{title}</h3>
       <p className="mt-2 text-secondary">{description}</p>
       <form method="dialog" className="mt-4 flex justify-end gap-2">
         <Button type="submit" autoFocus>Cancel</Button>
-        <Button type="submit" variant="primary" onClick={onConfirm}>{children}</Button>
+        <Button type="submit" variant="danger" onClick={onConfirm}>{children}</Button>
       </form>
     </dialog>
   </>;

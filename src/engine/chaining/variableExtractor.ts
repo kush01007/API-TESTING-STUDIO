@@ -11,9 +11,13 @@ const unsafeNames = new Set(["__proto__", "constructor", "prototype"]);
 export const VARIABLE_NAME = "[A-Za-z_][A-Za-z0-9_]{0,63}";
 const validName = new RegExp(`^${VARIABLE_NAME}$`);
 
+export function isVariableName(name: string): boolean {
+  return validName.test(name) && !unsafeNames.has(name);
+}
+
 export function extractVariable(response: HttpResponse, extraction: VariableExtraction): WorkflowVariable {
   const { name, path } = extraction;
-  if (!validName.test(name) || unsafeNames.has(name)) throw new Error("Use a simple, safe variable name.");
+  if (!isVariableName(name)) throw new Error("Use a simple, safe variable name.");
 
   let value: JsonValue | undefined;
   if (path === "body" || path.startsWith("body.")) {

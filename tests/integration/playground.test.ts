@@ -11,12 +11,17 @@ import { MAX_WORKFLOW_STEPS } from "@/engine/types/workflow.types";
 import { preparePlaygroundTests } from "@/features/playground/playground-test-server";
 import { importOperations } from "@/lib/imports/openApiMapping";
 
+const currentUser = vi.hoisted(() => vi.fn(async (): Promise<{ id: string; emailVerified: boolean } | null> =>
+  ({ id: "signed-in-test-user", emailVerified: true })));
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/auth", () => ({ currentUser }));
+
 const sandboxOrigin = "http://127.0.0.1:4000";
 const registrationSpec = readFileSync(new URL("../../sandbox/registration.openapi.yaml", import.meta.url), "utf8");
 
 function post(value: unknown) {
   return new Request("http://localhost", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value),
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost", "X-Studio-Request": "1" }, body: JSON.stringify(value),
   });
 }
 
@@ -76,6 +81,17 @@ test("gates manual requests by environment and origin and redacts returned crede
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ statusCode: 403, body: { echo: "[redacted]" } });
   expect(fetch).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ redirect: "manual" }));
+});
+
+test("requires a valid platform session before accepting sandbox or workflow work", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  for (const handler of [send, runChain, runSuiteRoute, generate]) {
+    currentUser.mockResolvedValueOnce(null);
+    expect((await handler(post({}))).status).toBe(401);
+  }
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 test("rejects a substituted off-origin workflow URL and redacts extracted secrets", async () => {

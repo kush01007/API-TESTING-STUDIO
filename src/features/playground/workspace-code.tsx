@@ -9,6 +9,7 @@ import { tags } from "@lezer/highlight";
 import { Check, Copy, ListTree } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "./workspace-controls";
+import { createClipboardFeedback, type ClipboardFeedback } from "./clipboard-feedback";
 import styles from "./workspace-code.module.css";
 
 const tokens = {
@@ -38,17 +39,20 @@ const editorStyle = EditorView.theme({
 const externalChange = Annotation.define<boolean>();
 
 export function CopyButton({ text, label = "Copy", disabled }: { text: string; label?: string; disabled?: boolean }) {
-  const [feedback, setFeedback] = useState<{ text: string; copied: boolean }>();
+  const [feedback, setFeedback] = useState<ClipboardFeedback>(null);
+  const [clipboard] = useState(() => createClipboardFeedback((value) => navigator.clipboard.writeText(value), setFeedback));
+  useEffect(() => clipboard.cancel, [clipboard]);
   const result = feedback?.text === text ? feedback : undefined;
-  return <Button variant="quiet" disabled={disabled} title={label} onClick={async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setFeedback({ text, copied: true });
-    } catch { setFeedback({ text, copied: false }); }
-  }}>
-    {result?.copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-    <span aria-live="polite">{result ? result.copied ? "Copied" : "Copy unavailable" : label}</span>
-  </Button>;
+  return <span className="relative inline-flex min-w-0">
+    <Button variant="quiet" disabled={disabled} className="justify-start" aria-label={label}
+      title={label === "Copy" ? undefined : label} onClick={() => void clipboard.copy(text)}>
+      {result?.copied ? <Check size={14} className="text-positive" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+      <span className="inline-grid grid-cols-1 grid-rows-1 text-left"><span className="invisible col-start-1 row-start-1" aria-hidden="true">Copied!</span>
+        <span className="invisible col-start-1 row-start-1" aria-hidden="true">{label}</span>
+        <span className="col-start-1 row-start-1" aria-live="polite">{result?.copied ? "Copied!" : label}</span></span>
+    </Button>
+    {result && !result.copied && <span role="alert" className="absolute top-full right-0 z-20 w-max max-w-52 rounded-md border border-line bg-raised px-2 py-1 text-xs text-negative">Clipboard unavailable.</span>}
+  </span>;
 }
 
 export function parseJson(text: string): unknown {
@@ -74,7 +78,7 @@ export function JsonEditor({ value, onChange, label, disabled = false, compact =
       doc: start.value,
       parent: host.current,
       extensions: [lineNumbers(), history(), keymap.of([...defaultKeymap, ...historyKeymap]), json(),
-        syntaxHighlighting(highlight), drawSelection({ cursorBlinkRate: 0, drawRangeCursor: false }),
+        syntaxHighlighting(highlight), drawSelection({ drawRangeCursor: false }),
         editorStyle, EditorView.contentAttributes.of({ "aria-label": start.label, spellcheck: "false" }),
         readOnly.current.of([EditorState.readOnly.of(start.disabled), EditorView.editable.of(!start.disabled)]),
         EditorView.updateListener.of((update) => {
@@ -113,7 +117,7 @@ export function JsonEditor({ value, onChange, label, disabled = false, compact =
         <Button variant="quiet" disabled={disabled || formatted === undefined} onClick={() => {
           const editor = view.current;
           if (editor && formatted !== undefined) editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: formatted } });
-        }}><ListTree size={14} aria-hidden="true" /> Format</Button>
+        }} title="Format JSON"><ListTree size={14} aria-hidden="true" /> Format</Button>
         <CopyButton text={value} disabled={!value || disabled} />
       </div>
     </div>

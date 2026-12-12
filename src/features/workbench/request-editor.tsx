@@ -1,0 +1,108 @@
+/** Purpose: Presents the active request, scoped environment and real execution controls. */
+
+import { useState } from "react";
+import { Braces, LoaderCircle, Pencil, Save, Send } from "lucide-react";
+import { Button, Dropdown, MethodSelect } from "@/features/playground/workspace-controls";
+import { RequestTimeoutDialog } from "@/features/playground/request-timeout-dialog";
+import { withQueryParameters, type RequestDraft } from "@/features/playground/request-draft";
+import { EnvironmentUrlPreview, EnvironmentVariableFeedback } from "@/features/workspace/environment-panel";
+import type { useProjectEnvironments } from "@/features/workspace/environment-client";
+import type { WorkspaceSection } from "@/features/workspace/workspace-location";
+import type { RequestTool } from "./request-tools";
+import { ActionMenu } from "./action-menu";
+import { ActionButton, InlineName, type NameEditor } from "./controls";
+import { RequestPanels, type EditorIssue, type PanelLayout } from "./request-panels";
+import { currentSaveFailure, isDirty, type RequestSection, type RequestTab, type ResponseSection } from "./request-tabs";
+
+export function RequestEditor({ tab, issue, update, naming, rename, save, saveAll, saveAllReason, send, busy, saving, readOnly, writeInProgress, canEdit, environments,
+  stale, split, setSplit, layout, setLayout, view, navigate, addToChain, selectRequest, selectResponse }: {
+  tab: RequestTab; issue?: EditorIssue; update: (patch: Partial<RequestDraft>) => void; naming: NameEditor | null;
+  rename: () => void; save: (copy?: boolean) => void; saveAll: () => void; saveAllReason?: string; send: () => void;
+  busy: boolean; saving: boolean; readOnly: boolean; writeInProgress: boolean; canEdit: boolean;
+  environments: ReturnType<typeof useProjectEnvironments>; stale: boolean; split: number; setSplit: (value: number) => void;
+  selectRequest: (section: RequestSection) => void; selectResponse: (section: ResponseSection) => void;
+  layout: PanelLayout; setLayout: (value: PanelLayout) => void; view: RequestTool;
+  navigate: (section: WorkspaceSection) => void; addToChain: () => void;
+}) {
+  const [timeoutOpen, setTimeoutOpen] = useState(false);
+  const { draft } = tab;
+  const readonly = !canEdit || readOnly;
+  const dirty = isDirty(tab);
+  const saveFailure = dirty ? currentSaveFailure(tab) : undefined;
+  const saveStatus = canEdit ? saving ? "Saving…" : saveFailure ? "Save Failed" : dirty ? "Unsaved" : tab.savedId ? "Saved" : "" : "";
+  const roleReason = canEdit ? undefined : "An editor role is required.";
+  const sendReason = roleReason ?? (readOnly ? "Wait for the workspace change to finish." : busy ? "A request is in progress in this tab."
+    : !environments.runnable ? "Wait for the environment to load or retry loading it." : undefined);
+  let template = draft.url;
+  try { template = withQueryParameters(draft.url, draft.queries); } catch { /* Field validation handles malformed query names. */ }
+
+  return <div className="dp-active-editor" data-request-tool={view} role="tabpanel" id="dp-active-request" aria-labelledby={`dp-request-tab-${tab.id}`}>
+    <header className="dp-request-header">
+      <div className="dp-context">
+        <div className="dp-request-title">
+          <span className="dp-request-icon" aria-hidden="true"><Braces size={15} /></span>
+          <div className="dp-title-line">{naming ? <><h1 className="sr-only">{tab.name}</h1><InlineName label="Rename current request" {...naming} /></>
+            : <h1>{canEdit ? <ActionButton id="dp-rename-current-request" variant="quiet" className="dp-title-name" title="Rename request" onClick={rename}
+              reason={writeInProgress ? "Wait for the workspace change to finish." : undefined}
+              onKeyDown={(event) => { if (event.key === "F2") { event.preventDefault(); rename(); } }}>
+              <span>{tab.name}</span><Pencil size={13} aria-hidden="true" />
+            </ActionButton> : <span className="dp-title-name">{tab.name}</span>}</h1>}</div>
+        </div>
+        <div className="dp-context-actions">
+          <Dropdown label="Environment" value={environments.data?.activeId ?? ""} options={[{ value: "", label: "No environment" },
+            ...(environments.data?.environments.map(({ id, name }) => ({ value: id, label: name })) ?? [])]}
+            className="dp-environment-choice" prefix={<span className="dp-dot" aria-hidden="true" />}
+            disabled={!environments.data || environments.choosing || busy || writeInProgress} onChange={(id) => { if (id !== (environments.data?.activeId ?? "")) void environments.choose(id); }} />
+          <ActionButton variant="secondary" className="dp-save" aria-label={dirty ? "Save request, unsaved changes" : "Save request"}
+            aria-describedby="dp-request-save-status"
+            title="Save request · Ctrl S" reason={roleReason ?? (writeInProgress ? "A workspace change is already in progress."
+              : naming ? "Confirm the request name first." : tab.savedId && !dirty ? "The request is already saved." : undefined)}
+            onClick={() => save()}><Save size={14} /><span>Save</span>{dirty && <i className="dp-dot" aria-hidden="true" />}</ActionButton>
+          <ActionMenu label="Request options" actions={[
+            ...(canEdit ? [{ label: "Save All", shortcut: "Control+Shift+S", disabled: Boolean(saveAllReason), reason: saveAllReason, run: saveAll },
+              { label: "Request timeout", disabled: readOnly, run: () => setTimeoutOpen(true) }] : []),
+            ...(tab.savedId && canEdit ? [{ label: "Save as new request", disabled: writeInProgress || Boolean(naming), run: () => save(true) }] : []),
+            ...(canEdit ? [{ label: "Add to Chain", disabled: writeInProgress, run: addToChain }] : []),
+            { label: "Manage environments", run: () => navigate("environments") },
+          ]} />
+        </div>
+      </div>
+      <p id="dp-request-save-status" role="status" className={saveStatus ? `px-3.5 pb-1 text-xs ${saveFailure ? "text-negative" : "text-secondary"}` : "sr-only"}>
+        {saveStatus}{saveFailure && !issue ? ` · ${saveFailure}` : ""}
+      </p>
+      <form id="studio-send-request" aria-label="Send a request" className="dp-execute" noValidate onSubmit={(event) => { event.preventDefault(); send(); }}>
+        <div className="dp-url-group">
+          {readonly ? <span className="dp-method dp-method-static">{draft.method}</span>
+            : <MethodSelect value={draft.method} onChange={(method) => update({ method })} className="dp-method" />}
+          <input id="dp-request-url" aria-label="Request URL" aria-invalid={issue?.field === "url"} aria-describedby={issue?.field === "url" ? "dp-url-error" : undefined}
+            readOnly={readonly} spellCheck={false} autoComplete="off" placeholder="{{baseUrl}}/v1/resource" value={draft.url} onChange={(event) => update({ url: event.target.value })} />
+        </div>
+        <ActionButton id="dp-send" type="submit" variant="primary" reason={sendReason} className="dp-send" title="Send request · Ctrl Enter">
+          {busy ? <LoaderCircle size={14} className="dp-spinner" /> : <Send size={14} />}{busy ? "Sending…" : "Send"}
+        </ActionButton>
+      </form>
+      {issue && (!issue.field || issue.field === "url" || issue.field === "timeout") && <p id="dp-url-error" className="dp-field-error" role="alert">{issue.message}</p>}
+      {environments.error && <p className="dp-field-error flex items-center gap-2" role="alert">{environments.error}<Button onClick={environments.retry}>Retry environments</Button></p>}
+      <div className="dp-variable-feedback">
+        <EnvironmentUrlPreview template={template} catalog={environments} />
+        <EnvironmentVariableFeedback templates={[template, draft.method === "GET" || draft.method === "HEAD" ? "" : draft.bodyText,
+          ...draft.headers.map(({ value }) => value), draft.auth.username, draft.auth.value]} catalog={environments} />
+      </div>
+      {tab.needsSecrets && <p className="dp-field-error text-warning">Credentials are omitted from saved requests. Use environment secret references or re-enter credentials when you reopen a request.</p>}
+    </header>
+    <nav className="dp-editor-nav" aria-label="Request tools">
+      {([["request", "Request"], ["tests", "Tests"], ["regression", "Regression"]] as const).map(([id, label]) =>
+        <button key={id} type="button" aria-current={view === id ? "page" : undefined} onClick={() => navigate(id)}>{label}</button>)}
+    </nav>
+    {tab.reply && (view !== "request" || layout === "request-max" || layout === "response-collapsed") && <div className="dp-result-notice">
+      <span role="status">{stale ? "The previous result may be outdated." : "Execution result available."}</span>
+      <Button variant="quiet" onClick={() => { navigate("request"); setLayout("split"); }}>View response</Button>
+    </div>}
+    <div className="dp-tool-host" hidden={view !== "request"}>
+      <RequestPanels tab={tab} update={update} issue={issue} split={split} setSplit={setSplit} layout={layout} setLayout={setLayout}
+        busy={busy} canSend={!sendReason} stale={stale} readonly={readonly} selectRequest={selectRequest} selectResponse={selectResponse} />
+    </div>
+    {timeoutOpen && <RequestTimeoutDialog timeout={draft.timeout} onClose={() => setTimeoutOpen(false)}
+      onSave={(timeout) => { update({ timeout }); setTimeoutOpen(false); }} />}
+  </div>;
+}

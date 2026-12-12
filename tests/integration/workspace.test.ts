@@ -8,39 +8,52 @@ import * as requests from "@/app/api/workspace/requests/route";
 
 const db = vi.hoisted(() => ({
   project: { findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
-  collection: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+  collection: { create: vi.fn(), findUniqueOrThrow: vi.fn(), findMany: vi.fn(), update: vi.fn(), delete: vi.fn() },
   savedRequest: { create: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn(), delete: vi.fn() },
+  workspaceMember: { findUnique: vi.fn() },
+  workspaceActivity: { create: vi.fn() },
+  $queryRaw: vi.fn(),
   $transaction: vi.fn(),
 }));
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({ workspaceDb: () => db }));
 
+const account = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/auth", () => ({ currentUser: account }));
+
+const ownerId = "1a58b41f-ae92-4eed-9521-cace5eee4a10";
 const projectId = "9d58b41f-ae92-4eed-9521-cace5eee4a10";
 const collectionId = "9d58b41f-ae92-4eed-9521-cace5eee4a11";
 const requestId = "9d58b41f-ae92-4eed-9521-cace5eee4a12";
 const scope = { projectId, collectionId, requestId };
-const projectScope = { id: projectId, ownerId: null };
+const projectScope = { id: projectId, workspaceId: ownerId };
 const collectionScope = { id: collectionId, projectId, project: projectScope };
-const requestScope = { id: requestId, collectionId, collection: collectionScope };
+const requestScope = { id: requestId, projectId, collectionId, project: projectScope, collection: collectionScope };
+const updatedAt = new Date("2026-12-12T16:00:00.000Z");
 const draft = { method: "POST", url: "http://127.0.0.1:4000/api/register", timeoutMs: 5200,
   config: { headers: [], queries: [], auth: { type: "bearer", value: "test-only-credential" }, body: { email: "test@example.test", password: "fixture-password" } } };
 
 function req(method: string, data?: object, search = "", host = "http://localhost:3000", origin?: string) {
   return new Request(host + "/api/workspace/check" + search, { method,
-    headers: { ...(data && { "Content-Type": "application/json" }), ...(origin && { origin }) },
+    headers: { ...(data && { "Content-Type": "application/json" }), ...(data && { "X-Studio-Request": "1", origin: origin ?? host }) },
     body: data && JSON.stringify(data),
   });
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
+  account.mockResolvedValue({ id: ownerId, emailVerified: true });
   vi.stubEnv("NODE_ENV", "development");
   vi.stubEnv("WORKSPACE_PERSISTENCE_ENABLED", "true");
   vi.stubEnv("DATABASE_URL", "configured-for-mocks");
+  db.$transaction.mockImplementation(async (operation) => operation(db));
+  db.$queryRaw.mockResolvedValue([{ id: ownerId }]);
+  db.workspaceMember.findUnique.mockResolvedValue({ role: "OWNER", workspace: { id: ownerId, type: "PERSONAL", name: "Personal workspace" } });
 });
 
-test("requires development opt-in and a configured database", async () => {
+test("requires opt-in, a trusted deployment origin and a configured database", async () => {
   vi.stubEnv("NODE_ENV", "production");
-  expect((await projects.GET(req("GET"))).status).toBe(404);
+  expect((await projects.GET(req("GET"))).status).toBe(403);
   vi.stubEnv("NODE_ENV", "development");
   vi.stubEnv("WORKSPACE_PERSISTENCE_ENABLED", "false");
   expect((await projects.GET(req("GET"))).status).toBe(404);
@@ -48,6 +61,74 @@ test("requires development opt-in and a configured database", async () => {
   vi.stubEnv("DATABASE_URL", "");
   expect((await projects.GET(req("GET"))).status).toBe(503);
   expect(db.project.findMany).not.toHaveBeenCalled();
+});
+
+test("rejects unauthenticated reads and writes before accessing workspace data", async () => {
+  account.mockResolvedValue(null);
+  expect((await projects.GET(req("GET"))).status).toBe(401);
+  expect((await projects.POST(req("POST", { name: "Fixture" }))).status).toBe(401);
+  expect((await collections.DELETE(req("DELETE", scope))).status).toBe(401);
+  expect((await requests.GET(req("GET", undefined, "?" + new URLSearchParams(scope)))).status).toBe(401);
+  expect(db.project.findMany).not.toHaveBeenCalled();
+  expect(db.project.create).not.toHaveBeenCalled();
+  expect(db.collection.delete).not.toHaveBeenCalled();
+  expect(db.savedRequest.findUniqueOrThrow).not.toHaveBeenCalled();
+});
+
+test("restricts workspace access until the signed-in address is verified", async () => {
+  account.mockResolvedValue({ id: ownerId, emailVerified: false });
+  expect((await projects.GET(req("GET"))).status).toBe(403);
+  expect((await projects.POST(req("POST", { name: "Fixture" }))).status).toBe(403);
+  expect(db.project.findMany).not.toHaveBeenCalled();
+  expect(db.project.create).not.toHaveBeenCalled();
+});
+
+test("rejects missing CSRF marker before resolving the user", async () => {
+  const missingMarker = new Request("http://localhost:3000/api/workspace/projects", {
+    method: "POST", headers: { Origin: "http://localhost:3000", "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Fixture" }),
+  });
+  expect((await projects.POST(missingMarker)).status).toBe(403);
+  expect(account).not.toHaveBeenCalled();
+  expect(db.project.create).not.toHaveBeenCalled();
+});
+
+test("rejects ownerless and another account's projects and all nested operations", async () => {
+  const foreign = { ...projectScope, workspaceId: "other-workspace" };
+  const forbidden = ({ where }: { where: { workspaceId: string } }) => {
+    expect(where).not.toEqual(foreign);
+    expect(where.workspaceId).toBe(ownerId);
+    throw { code: "P2025" };
+  };
+  db.project.update.mockImplementation(forbidden);
+  db.project.delete.mockImplementation(forbidden);
+  db.collection.create.mockImplementation(({ data }) => forbidden({ where: data.project.connect }));
+  db.collection.update.mockImplementation(({ where }) => forbidden({ where: where.project }));
+  db.collection.delete.mockImplementation(({ where }) => forbidden({ where: where.project }));
+  db.savedRequest.findUniqueOrThrow.mockImplementation(({ where }) => forbidden({ where: where.collection.project }));
+  db.savedRequest.update.mockImplementation(({ where }) => forbidden({ where: where.collection.project }));
+  db.savedRequest.delete.mockImplementation(({ where }) => forbidden({ where: where.collection.project }));
+  db.savedRequest.create.mockImplementation(({ data }) => forbidden({ where: data.collection.connect.project }));
+  db.$transaction.mockImplementation(async (operation) => operation(db));
+  db.project.findMany.mockImplementation(async ({ where }) => {
+    const rows = [{ ...foreign }, { ...projectScope, workspaceId: null }];
+    return rows.filter((row) => row.workspaceId === where.workspaceId);
+  });
+
+  expect(await (await projects.GET(req("GET"))).json()).toEqual({ projects: [] });
+  const patch = req("PATCH", { ...scope, name: "Fixture", draft });
+  const search = "?" + new URLSearchParams(scope);
+  for (const response of await Promise.all([
+    projects.PATCH(req("PATCH", { ...scope, name: "Fixture" })),
+    projects.DELETE(req("DELETE", scope)),
+    collections.POST(req("POST", { ...scope, name: "Fixture" })),
+    collections.PATCH(req("PATCH", { ...scope, name: "Fixture" })),
+    collections.DELETE(req("DELETE", scope)),
+    requests.GET(req("GET", undefined, search)), requests.PATCH(patch), requests.DELETE(req("DELETE", scope)),
+    requests.POST(req("POST", { ...scope, name: "Fixture", draft })),
+    requests.POST(req("POST", { ...scope, sourceId: requestId })),
+  ])) expect(response.status).toBe(404);
+  expect(db.savedRequest.create).toHaveBeenCalledTimes(1);
 });
 
 test("rejects non-loopback and cross-origin requests before touching Prisma", async () => {
@@ -66,19 +147,39 @@ test("uses the browser's loopback host when Next constructs the URL from its lis
   expect(db.project.findMany).toHaveBeenCalledTimes(1);
 });
 
-test("lists local projects and creates, edits and deletes with local ownership predicates", async () => {
-  db.project.findMany.mockResolvedValue([{ id: projectId, name: "Fixture", description: "", collections: [] }]);
+test("lists, creates, edits and deletes projects with authenticated ownership predicates", async () => {
+  db.project.findMany.mockResolvedValue([{ id: projectId, name: "Fixture", description: "", requests: [], collections: [] }]);
   db.project.create.mockResolvedValue({ id: projectId });
   db.project.update.mockResolvedValue({ id: projectId });
   db.project.delete.mockResolvedValue({ id: projectId });
   expect(await (await projects.GET(req("GET"))).json()).toMatchObject({ projects: [{ id: projectId }] });
-  expect(db.project.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ownerId: null } }));
-  expect((await projects.POST(req("POST", { name: " Fixture " }))).status).toBe(201);
-  expect(db.project.create).toHaveBeenCalledWith(expect.objectContaining({ data: { name: "Fixture", description: "", ownerId: null } }));
+  expect(db.project.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { workspaceId: ownerId } }));
+  expect((await projects.POST(req("POST", { name: " Fixture ", ownerId: "ignored-client-owner" }))).status).toBe(201);
+  expect(db.project.create).toHaveBeenCalledWith(expect.objectContaining({ data: { name: "Fixture", description: "", workspaceId: ownerId } }));
   expect((await projects.PATCH(req("PATCH", { projectId, name: "Updated", description: "Description" }))).status).toBe(200);
   expect(db.project.update).toHaveBeenCalledWith(expect.objectContaining({ where: projectScope, data: { name: "Updated", description: "Description" } }));
   expect((await projects.DELETE(req("DELETE", { projectId }))).status).toBe(200);
   expect(db.project.delete).toHaveBeenCalledWith(expect.objectContaining({ where: projectScope }));
+});
+
+test("creates projects without a resource ID and requires one to edit in the selected personal workspace", async () => {
+  const inPersonalWorkspace = (method: string, body: object) => {
+    const request = req(method, body);
+    request.headers.set("x-studio-workspace", ownerId);
+    return request;
+  };
+  const fields = { name: "Project", description: "Entered description" };
+  const rejected = await projects.PATCH(inPersonalWorkspace("PATCH", fields));
+  expect(rejected.status).toBe(400);
+  expect(await rejected.json()).toEqual({ message: "Provide a valid workspace resource ID." });
+  expect(db.project.update).not.toHaveBeenCalled();
+
+  db.project.create.mockResolvedValue({ id: projectId });
+  db.project.update.mockResolvedValue({ id: projectId });
+  expect((await projects.POST(inPersonalWorkspace("POST", fields))).status).toBe(201);
+  expect(db.project.create).toHaveBeenCalledWith({ data: { ...fields, workspaceId: ownerId }, select: { id: true } });
+  expect((await projects.PATCH(inPersonalWorkspace("PATCH", { ...fields, projectId }))).status).toBe(200);
+  expect(db.project.update).toHaveBeenCalledWith({ where: projectScope, data: fields, select: { id: true } });
 });
 
 test("requires valid input and hides database adapter details", async () => {
@@ -104,42 +205,139 @@ test("uses project scope for collection creation, rename, and deletion", async (
   expect(db.collection.delete).toHaveBeenCalledWith(expect.objectContaining({ where: collectionScope }));
 });
 
+test("creates nested folders with same-project parent checks and blocks folder cycles", async () => {
+  const childId = "9d58b41f-ae92-4eed-9521-cace5eee4a13";
+  db.collection.findUniqueOrThrow.mockResolvedValue({ id: collectionId });
+  db.collection.create.mockResolvedValue({ id: childId, parentCollectionId: collectionId });
+  const created = await collections.POST(req("POST", { projectId, parentCollectionId: collectionId, name: "Nested" }));
+  expect(created.status).toBe(201);
+  expect(db.collection.findUniqueOrThrow).toHaveBeenLastCalledWith({ where: collectionScope, select: { id: true } });
+  expect(db.collection.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+    project: { connect: projectScope }, parent: { connect: { id_projectId: { id: collectionId, projectId } } },
+  }) }));
+
+  db.collection.findMany.mockResolvedValue([{ id: collectionId, parentCollectionId: null }, { id: childId, parentCollectionId: collectionId }]);
+  const cycle = await collections.PATCH(req("PATCH", { projectId, collectionId, parentCollectionId: childId, name: "Root" }));
+  expect(cycle.status).toBe(400);
+  expect(db.collection.update).not.toHaveBeenCalled();
+});
+
+test("rejects a cross-project folder parent before attempting a reparent", async () => {
+  db.collection.findUniqueOrThrow.mockImplementation(({ where }) => where.id === requestId
+    ? Promise.reject({ code: "P2025" }) : Promise.resolve({ id: collectionId, parentCollectionId: null }));
+  const response = await collections.PATCH(req("PATCH", { projectId, collectionId, parentCollectionId: requestId, name: "Moved" }));
+  expect(response.status).toBe(404);
+  expect(db.collection.findUniqueOrThrow).toHaveBeenLastCalledWith({ where: { ...collectionScope, id: requestId }, select: { id: true } });
+  expect(db.collection.update).not.toHaveBeenCalled();
+});
+
+test("persists and loads incomplete requests directly under the selected project", async () => {
+  db.savedRequest.create.mockResolvedValue({ id: requestId, updatedAt });
+  const created = await requests.POST(req("POST", { projectId, name: "Scratch" }));
+  expect(created.status).toBe(201);
+  expect(db.savedRequest.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+    name: "Scratch", project: { connect: { id: projectId, workspaceId: ownerId } }, method: null, url: null, timeoutMs: null,
+  }) }));
+  const data = db.savedRequest.create.mock.calls[0][0].data;
+  expect(data).not.toHaveProperty("collection");
+  expect(data.config).toBeDefined();
+
+  db.savedRequest.findUniqueOrThrow.mockResolvedValue({ id: requestId, projectId, collectionId: null, name: "Scratch",
+    method: null, url: null, timeoutMs: null, config: null, updatedAt });
+  const opened = await requests.GET(req("GET", undefined, "?" + new URLSearchParams({ projectId, requestId })));
+  expect(opened.status).toBe(200);
+  expect(await opened.json()).toMatchObject({ id: requestId, collectionId: null, method: null, incomplete: true });
+  expect(db.savedRequest.findUniqueOrThrow).toHaveBeenLastCalledWith({ where: { id: requestId, projectId, collectionId: null,
+    project: { id: projectId, workspaceId: ownerId } } });
+
+  db.savedRequest.findUniqueOrThrow.mockResolvedValue({ updatedAt });
+  db.savedRequest.update.mockResolvedValue({ id: requestId, updatedAt: new Date(updatedAt.getTime() + 1) });
+  const completed = await requests.PATCH(req("PATCH", { projectId, collectionId: null, requestId, name: "Scratch", draft,
+    revision: updatedAt.toISOString() }));
+  expect(completed.status).toBe(200);
+  expect(db.savedRequest.update).toHaveBeenCalledWith(expect.objectContaining({ where: {
+    id: requestId, projectId, collectionId: null, project: { id: projectId, workspaceId: ownerId },
+  } }));
+});
+
+test("returns flat project-scoped data as a recursive folder summary", async () => {
+  const childId = "9d58b41f-ae92-4eed-9521-cace5eee4a13";
+  db.project.findMany.mockResolvedValue([{
+    id: projectId, name: "Fixture", description: "", requests: [{ id: requestId, name: "Root request", method: "GET" }],
+    collections: [
+      { id: collectionId, name: "Parent", parentCollectionId: null, requests: [] },
+      { id: childId, name: "Child", parentCollectionId: collectionId, requests: [{ id: requestId, name: "Nested request", method: null }] },
+    ],
+  }]);
+  const response = await projects.GET(req("GET"));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ projects: [{
+    requests: [{ id: requestId, incomplete: false }],
+    collections: [{ id: collectionId, children: [{ id: childId, requests: [{ incomplete: true }] }] }],
+  }] });
+});
+
 test("reports missing or cross-project references without exposing database errors", async () => {
   db.collection.create.mockRejectedValue({ code: "P2025", message: "hidden" });
-  db.savedRequest.update.mockRejectedValue({ code: "P2025", message: "hidden" });
+  db.savedRequest.findUniqueOrThrow.mockRejectedValue({ code: "P2025", message: "hidden" });
   const created = await collections.POST(req("POST", { projectId, name: "Missing parent" }));
   expect(created.status).toBe(404);
   const patched = await requests.PATCH(req("PATCH", { ...scope, name: "Fixture", draft }));
   expect(patched.status).toBe(404);
   expect(await patched.text()).not.toContain("hidden");
-  expect(db.savedRequest.update).toHaveBeenCalledWith(expect.objectContaining({ where: requestScope }));
+  expect(db.savedRequest.findUniqueOrThrow).toHaveBeenCalledWith({ where: requestScope, select: { updatedAt: true } });
+  expect(db.savedRequest.update).not.toHaveBeenCalled();
 });
 
 test("saves sanitized data, loads without executing, and scopes updates and deletion", async () => {
   const target = vi.fn();
   vi.stubGlobal("fetch", target);
-  db.savedRequest.create.mockResolvedValue({ id: requestId });
-  db.savedRequest.findUniqueOrThrow.mockResolvedValue({ ...draft, id: requestId, collectionId, name: "Registration" });
-  db.savedRequest.update.mockResolvedValue({ id: requestId });
+  db.savedRequest.create.mockResolvedValue({ id: requestId, updatedAt });
+  db.savedRequest.findUniqueOrThrow.mockResolvedValue({ ...draft, id: requestId, collectionId, name: "Registration", updatedAt });
+  db.savedRequest.update.mockImplementation(({ data }) => ({ id: requestId, updatedAt: data.updatedAt }));
   db.savedRequest.delete.mockResolvedValue({ id: requestId });
-  expect((await requests.POST(req("POST", { projectId, collectionId, name: "Registration", draft }))).status).toBe(201);
+  const created = await requests.POST(req("POST", { projectId, collectionId, name: "Registration", draft }));
+  expect(created.status).toBe(201);
+  expect(await created.json()).toEqual({ id: requestId, revision: updatedAt.toISOString() });
   const data = db.savedRequest.create.mock.calls[0][0].data;
   expect(data.collection.connect).toEqual(collectionScope);
   expect(data.config).toMatchObject({ needsSecrets: true, auth: { type: "bearer" }, body: { password: "" } });
   expect(JSON.stringify(data)).not.toMatch(/test-only-credential|fixture-password/);
+  expect(db.workspaceActivity.create).toHaveBeenCalledWith({ data: { workspaceId: ownerId, actorId: ownerId, action: "created", resourceType: "saved request", resourceId: requestId } });
   const opened = await requests.GET(req("GET", undefined, "?" + new URLSearchParams(scope)));
-  expect((await opened.json()).config).toEqual(data.config);
+  expect(await opened.json()).toMatchObject({ config: data.config, revision: updatedAt.toISOString() });
   expect(db.savedRequest.findUniqueOrThrow).toHaveBeenCalledWith({ where: requestScope });
-  expect((await requests.PATCH(req("PATCH", { ...scope, name: "Updated", draft }))).status).toBe(200);
+  const updated = await requests.PATCH(req("PATCH", { ...scope, name: "Updated", draft, revision: updatedAt.toISOString() }));
+  expect(updated.status).toBe(200);
+  expect(Date.parse((await updated.json()).revision)).toBeGreaterThan(updatedAt.getTime());
   expect((await requests.DELETE(req("DELETE", scope))).status).toBe(200);
   expect(db.savedRequest.delete).toHaveBeenCalledWith(expect.objectContaining({ where: requestScope }));
   expect(target).not.toHaveBeenCalled();
 });
 
+test("rejects a replayed request revision and leaves the newer scoped request intact", async () => {
+  let revision = updatedAt;
+  db.savedRequest.findUniqueOrThrow.mockImplementation(() => ({ updatedAt: revision }));
+  db.savedRequest.update.mockImplementation(({ data }) => {
+    revision = data.updatedAt;
+    return { id: requestId, updatedAt: revision };
+  });
+  const body = { ...scope, name: "First save", draft, revision: updatedAt.toISOString() };
+  const first = await requests.PATCH(req("PATCH", body));
+  expect(first.status).toBe(200);
+  const stale = await requests.PATCH(req("PATCH", { ...body, name: "Stale edit" }));
+  expect(stale.status).toBe(409);
+  expect((await stale.json()).message).toContain("changed elsewhere");
+  expect((await requests.PATCH(req("PATCH", { ...body, revision: "invalid" }))).status).toBe(400);
+  expect(db.savedRequest.findUniqueOrThrow).toHaveBeenCalledWith({ where: requestScope, select: { updatedAt: true } });
+  expect(db.savedRequest.update).toHaveBeenCalledTimes(1);
+  expect(db.workspaceActivity.create).toHaveBeenCalledTimes(1);
+});
+
 test("duplicates inside a transaction and reconnects the same scoped collection", async () => {
   db.$transaction.mockImplementation(async (operation) => operation(db));
   db.savedRequest.findUniqueOrThrow.mockResolvedValue({ ...draft, id: requestId, collectionId, name: "Registration" });
-  db.savedRequest.create.mockResolvedValue({ id: requestId });
+  db.savedRequest.create.mockResolvedValue({ id: requestId, updatedAt });
   expect((await requests.POST(req("POST", { projectId, collectionId, sourceId: requestId }))).status).toBe(201);
   expect(db.$transaction).toHaveBeenCalledTimes(1);
   expect(db.savedRequest.findUniqueOrThrow).toHaveBeenCalledWith({ where: requestScope });
@@ -153,4 +351,16 @@ test("the initial migration cascades owned subtrees and restricts deleting a ref
   expect(sql).toMatch(/ALTER TABLE "Collection".*REFERENCES "Project"\("id"\) ON DELETE CASCADE/);
   expect(sql).toMatch(/ALTER TABLE "SavedRequest".*REFERENCES "Collection"\("id"\) ON DELETE CASCADE/);
   expect(sql).toMatch(/ALTER TABLE "Project".*REFERENCES "User"\("id"\) ON DELETE RESTRICT/);
+});
+
+test("prepares a transactional non-destructive backfill for existing saved requests", () => {
+  const sql = readFileSync(new URL("../../prisma/migrations/20261212000000_recursive_explorer/migration.sql", import.meta.url), "utf8");
+  expect(sql).toMatch(/BEGIN;/);
+  expect(sql).toMatch(/SET "projectId" = collection\."projectId"/);
+  expect(sql).toMatch(/SavedRequest project backfill incomplete/);
+  expect(sql).toMatch(/ALTER COLUMN "collectionId" DROP NOT NULL/);
+  expect(sql).toMatch(/FOREIGN KEY \("parentCollectionId", "projectId"\)/);
+  expect(sql).toMatch(/FOREIGN KEY \("collectionId", "projectId"\)/);
+  expect(sql).toMatch(/COMMIT;/);
+  expect(sql).not.toMatch(/DROP TABLE|TRUNCATE|DELETE FROM/i);
 });

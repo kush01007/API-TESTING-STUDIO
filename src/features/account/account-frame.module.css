@@ -1,0 +1,7 @@
+/* Purpose: Derives quieter account surfaces and primary actions from the studio theme. */
+
+.frame {
+  --account-surface: color-mix(in srgb, var(--studio-canvas) 75%, var(--studio-panel));
+  --account-action: color-mix(in srgb, var(--studio-action) 88%, black);
+  background-color: var(--account-surface);
+}

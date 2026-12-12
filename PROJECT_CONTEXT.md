@@ -233,7 +233,7 @@ Do not add more major features without explicitly revisiting scope. This is not 
 - AI provider: Gemini or another suitable LLM; provider/model not finalized.
 - Redis and BullMQ: introduce only if long-running test suites require queued background execution. Not mandatory just for the resume.
 - Recharts and Lucide: proposed UI reporting/chart and icon libraries; use if appropriate.
-- Authentication library, secret-storage implementation, deployment provider and CLI packaging strategy: not finalized.
+- Platform accounts use Node.js scrypt, Google OpenID Connect, PostgreSQL sessions and Brevo transactional delivery. Secret storage, deployment provider and CLI packaging strategy remain open.
 
 PostgreSQL is chosen because the data is naturally relational and because SQL, joins, foreign keys, indexes, transactions and migrations are important learning goals. TypeScript is chosen to learn type-safe development; use simple types first, and remember that runtime data still needs validation.
 
@@ -262,7 +262,7 @@ The target API can be written in Node.js, Next.js, Java/Spring Boot, Python/Fast
 
 ### Workspace data model
 
-User → Project → Collection → SavedRequest is implemented in the Prisma schema. Projects, collections and saved requests have local CRUD. The schema includes future environment, suite, workflow, baseline and run relationships. See the [model diagram and relationships](docs/ARCHITECTURE.md#persistent-workspace) and the [Neon setup](docs/DATABASE.md).
+User → WorkspaceMember → Workspace → Project → Collection → SavedRequest is implemented in the Prisma schema. Each user has a private personal workspace. Team workspaces share projects, collections, saved requests and environments through Owner, Editor and Viewer memberships. Each project may hold several named environments. Selections are per user and project. The schema includes future suite, workflow, baseline and run relationships. [Model diagram and permissions](docs/ARCHITECTURE.md#persistent-workspace) · [Neon setup](docs/DATABASE.md)
 
 ### Folder structure
 
@@ -298,7 +298,7 @@ Avoid premature infrastructure. The first proof of concept requires no database,
 
 The interface should feel like a professional developer tool: functional layout, readable typography, clear hierarchy, subtle borders, consistent spacing, restrained accents, and meaningful data presentation. Avoid generic neon/gradient-heavy AI SaaS styling, excessive glassmorphism, decorative cards and distracting animations.
 
-Likely screens: Dashboard, Projects, Collections, Endpoint Editor, Test Builder, Test Execution, Test Results, Failure Details, Regression Comparison, AI Assistant and Settings. The exact screen layout, name, logo, colors and design system remain undecided.
+The workspace opens on a searchable Projects page with actual collection and request counts. An expandable Explorer opens saved requests, while workspace navigation leads to the API Client, Environments, Chained Testing, OpenAPI Import and team settings. The URL restores the selected workspace, project and tool after reload.
 
 The Playground shares one request toolbar across the Request, Tests and Regression tabs. OpenAPI Import and Chained Testing have dedicated workspaces. Light, Dark and System use the same semantic design tokens. System is the initial preference, and an explicit choice is stored in the browser. Drafts, credentials and results stay in page memory across navigation and theme changes. The workspace constrains response previews, guards against wheel changes to number fields, and hides native numeric arrows.
 
@@ -315,7 +315,7 @@ The Playground shares one request toolbar across the Request, Tests and Regressi
 
 ## 12. Current status and next action
 
-As of 9 December 2026 (IST):
+As of 12 December 2026 (IST):
 
 | Item | Status |
 |---|---|
@@ -330,15 +330,20 @@ As of 9 December 2026 (IST):
 | Core testing engine | Request execution, assertions, deterministic generation, individual and suite runs, chains, and regression comparison verified |
 | Playground | Manual requests, request generation, six response assertion types, OpenAPI prefill, chaining, and regression comparison |
 | Automated verification | Vitest unit and route integration checks cover execution, validation, assertion results, generation, chains, OpenAPI, regression, and sandbox policies |
-| PostgreSQL persistence | Development-only projects, collections and saved requests implemented with Prisma and Neon configuration |
-| Platform accounts, full workflow and test history persistence, CLI, CI/CD and AI features | Planned |
-| Final UI and branding | Pending |
+| PostgreSQL persistence | Personal and shared projects, collections and saved requests implemented with Prisma and Neon |
+| Collaboration | Team workspace switcher, role-based access, email invitations, member management and paginated activity |
+| Environments | Named project configurations, per-user selection, write-only encrypted secrets, and shared `{{variable}}` resolution across testing tools |
+| Platform accounts | Password and Google sign-in, cross-browser password-account verification, unverified email correction, password recovery and account settings implemented. Workspace access requires a verified email. See [authentication and authorization](docs/AUTHENTICATION.md). |
+| Full workflow and test history persistence, CLI, CI/CD and AI features | Planned |
+| Final UI and branding | Electric Blue prototype approved. The Phase 3 development workbench integrates projects, Explorer, API Client, Tests, Workflows, Regression, OpenAPI, Environments, workspace settings, and Account. |
 
-The current execution routes run in development mode and target the loopback sandbox, capturing redirect responses. Raw credentials, imported configurations, test results, chains and trusted baselines stay temporary. The database stores saved request definitions with credential fields scrubbed. OpenAPI supports a subset of schema constraints and requires users to set ambiguous expected statuses. See the [API reference](docs/API_REFERENCE.md) for limits and supported options.
+The current execution routes run in development mode and target the loopback sandbox, capturing redirect responses. Directly entered request credentials, imported configurations, test results, chains and trusted baselines stay temporary. Saved requests retain reusable placeholders and scrub literal credentials. Server-authorized runs can resolve encrypted environment secrets. Account settings have separate Profile, Authentication, Security and Sessions views. OpenAPI supports a subset of schema constraints and requires users to set ambiguous expected statuses. [API limits and supported options](docs/API_REFERENCE.md)
+
+The [frontend integration plan](docs/FRONTEND_INTEGRATION_PLAN.md) is the Phase 2–4 implementation reference. It maps current behavior to the approved design, lists deferred preview-only controls, and records the verification gates. The Phase 3 candidate is available for personal review at `/workbench` in development. Integrated tools share scoped draft and environment state. The root remains the working legacy app until Phase 4 acceptance and explicit cutover approval.
 
 Run `npm test` for the complete test suite or `npm run test:watch` while developing. Response expectations are set explicitly. A snapshot from the current API does not become a response assertion.
 
-The next persistence checkpoint is applying the migration and verifying records against a configured Neon development branch. The testing engine stays independent of the storage layer.
+Legacy projects stay unassigned until attached to a personal workspace through the [development ownership utility](docs/DATABASE.md). The testing engine stays independent of account and storage logic.
 
 ## 13. Definition of success
 

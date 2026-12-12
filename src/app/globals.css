@@ -4,32 +4,64 @@
 
 :root {
   color-scheme: light dark;
-  --studio-canvas: light-dark(#f7f8fa, #101114);
-  --studio-sidebar: light-dark(#f0f1f4, #16171b);
-  --studio-panel: light-dark(#fff, #1c1e24);
-  --studio-raised: light-dark(#fff, #22242b);
-  --studio-hover: light-dark(#edeef2, #282b33);
-  --studio-editor: light-dark(#fafbfc, #17181d);
-  --studio-line: light-dark(#e1e3e8, #2c2f36);
-  --studio-control: light-dark(#d3d6df, #3b3e49);
-  --studio-ink: light-dark(#18181b, #f4f4f5);
-  --studio-secondary: light-dark(#52525b, #a1a1aa);
-  --studio-muted: light-dark(#656570, #9696a2);
-  --studio-accent: light-dark(#4f46e5, #6366f1);
-  --studio-action: light-dark(#4f46e5, #5659db);
-  --studio-accent-hover: light-dark(#4338ca, #4f46e5);
-  --studio-accent-ink: light-dark(#4338ca, #a5b4fc);
-  --studio-focus: light-dark(#2563eb, #3b82f6);
-  --studio-active: light-dark(#e8e8ff, #2a2a48);
+  --studio-canvas: light-dark(#f7f8fa, #111317);
+  --studio-sidebar: light-dark(#f0f2f5, #16191e);
+  --studio-panel: light-dark(#fff, #1b1e24);
+  --studio-raised: light-dark(#fff, #22262e);
+  --studio-hover: light-dark(#e9ecf1, #292f39);
+  --studio-editor: light-dark(#fcfcfd, #15181e);
+  --studio-line: light-dark(#e0e4eb, #303640);
+  --studio-control: light-dark(#ccd3de, #414956);
+  --studio-ink: light-dark(#202632, #eef1f6);
+  --studio-secondary: light-dark(#505b6d, #b3bdcb);
+  --studio-muted: light-dark(#606c7e, #9aa7b8);
+  --studio-accent: light-dark(#4b4fbe, #8997fa);
+  --studio-action: light-dark(#4148b0, #535cc1);
+  --studio-accent-hover: light-dark(#383d9a, #4751b0);
+  --studio-accent-ink: light-dark(#3e429e, #b4bdff);
+  --studio-focus: light-dark(#5364c0, #93a3f6);
+  --studio-active: light-dark(#e5e9f3, #293344);
   --studio-positive: light-dark(#136447, #6ee7b7);
   --studio-positive-bg: light-dark(#e9f6ee, #203b31);
   --studio-negative: light-dark(#a52a3c, #fda4af);
   --studio-negative-bg: light-dark(#fbedef, #3c262e);
+  --studio-danger: light-dark(#a52a3c, #a33d50);
+  --studio-danger-hover: light-dark(#892235, #923044);
   --studio-warning: light-dark(#85510b, #fcd38a);
   --studio-warning-bg: light-dark(#fff4df, #3d3323);
   --studio-info: light-dark(#254da5, #92b8ff);
   --studio-purple: light-dark(#6e369a, #d7a7ff);
   --studio-teal: light-dark(#0b696e, #75ddd3);
+}
+
+/* Keep the approved palette shared by authored workbench and account flows. */
+:root:has(.dp-shell, .studio-account-frame) {
+  --studio-canvas: light-dark(#f5f6f8, #181a1e);
+  --studio-sidebar: light-dark(#eef1f4, #202329);
+  --studio-panel: light-dark(#fafbfc, #23262c);
+  --studio-raised: light-dark(#fff, #282e38);
+  --studio-hover: light-dark(#e7ebf0, #292f39);
+  --studio-editor: light-dark(#fff, #191d23);
+  --studio-line: light-dark(#dbe1e8, #303641);
+  --studio-control: light-dark(#cbd4df, #404957);
+  --studio-ink: light-dark(#202938, #ecf0f5);
+  --studio-secondary: light-dark(#475569, #b8c2d0);
+  --studio-muted: light-dark(#566478, #9ca9bb);
+  --studio-accent: #3b82f6;
+  --studio-action: #2563eb;
+  --studio-accent-hover: #2563eb;
+  --studio-accent-ink: light-dark(#1d4ed8, #60a5fa);
+  --studio-focus: light-dark(#2563eb, #60a5fa);
+  --studio-active: light-dark(#e6edf7, #273140);
+  --studio-positive: light-dark(#08745b, #6eddb4);
+  --studio-positive-bg: light-dark(#e4f4ed, #213630);
+  --studio-negative: light-dark(#a7324c, #fa9bad);
+  --studio-negative-bg: light-dark(#fae8ee, #402d37);
+  --studio-warning: light-dark(#895608, #efbf73);
+  --studio-warning-bg: light-dark(#fff0d8, #3c312a);
+  --studio-info: light-dark(#3158a8, #9dbbff);
+  --studio-purple: light-dark(#793fa0, #dbadff);
+  --studio-teal: light-dark(#166e79, #78d8e1);
 }
 
 :root[data-theme="light"] { color-scheme: light; }
@@ -57,6 +89,8 @@
   --color-positive-bg: var(--studio-positive-bg);
   --color-negative: var(--studio-negative);
   --color-negative-bg: var(--studio-negative-bg);
+  --color-danger-action: var(--studio-danger);
+  --color-danger-hover: var(--studio-danger-hover);
   --color-warning: var(--studio-warning);
   --color-warning-bg: var(--studio-warning-bg);
   --color-info: var(--studio-info);
@@ -65,7 +99,7 @@
 }
 
 body { @apply bg-background font-sans text-[13px] text-foreground; }
-:where(button, input, select, textarea, summary, [tabindex]):focus-visible {
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 1px solid var(--studio-focus);
   outline-offset: -1px;
 }
@@ -85,13 +119,28 @@ input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
   .studio-control {
     @apply min-h-8 min-w-0 rounded-md border border-control bg-panel px-2.5 py-1 text-[13px] text-foreground placeholder:text-muted disabled:opacity-60;
   }
-  .studio-button, .studio-primary, .studio-quiet {
-    @apply inline-flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2.5 py-1 text-[13px] font-medium disabled:cursor-not-allowed disabled:opacity-50;
+  .studio-button, .studio-primary, .studio-quiet, .studio-outline, .studio-danger {
+    @apply inline-flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2.5 py-1 text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50;
   }
   .studio-button { @apply border-control bg-panel text-foreground enabled:hover:bg-hover; }
+  .studio-outline { @apply border-control bg-transparent text-foreground enabled:hover:bg-hover; }
   .studio-quiet { @apply border-transparent text-secondary enabled:hover:bg-hover enabled:hover:text-foreground; }
   .studio-primary { @apply border-transparent bg-action text-white enabled:hover:bg-accent-hover; }
+  .studio-danger { @apply border-transparent bg-danger-action text-white enabled:hover:bg-danger-hover; }
+  .studio-button:active:enabled, .studio-outline:active:enabled, .studio-quiet:active:enabled { @apply bg-active; }
+  .studio-primary:active:enabled { @apply bg-accent-hover; }
+  .studio-danger:active:enabled { @apply bg-danger-hover; }
   .studio-check { @apply size-3.5 shrink-0 accent-accent; }
+  .studio-menu { @apply rounded-md border border-control bg-raised p-1 text-foreground shadow-md; }
+  .studio-tooltip {
+    @apply pointer-events-none z-70 max-w-[min(16rem,calc(100vw-1rem))] rounded-md border border-control bg-raised px-2 py-1 text-xs font-medium wrap-anywhere text-foreground shadow-sm;
+  }
+  .studio-dialog {
+    @apply fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-1.5rem)] max-w-md overflow-auto rounded-lg border border-control bg-raised p-4 text-foreground shadow-lg backdrop:bg-black/45;
+  }
+  .studio-page-title { @apply text-xl font-semibold tracking-tight; }
+  .studio-section-title { @apply text-sm font-semibold; }
+  .studio-nav-item { @apply flex min-h-8 min-w-0 cursor-pointer items-center gap-2 rounded-md px-2.5 text-left font-medium text-secondary transition-colors duration-150 motion-reduce:transition-none hover:bg-hover hover:text-foreground aria-[current=page]:bg-active aria-[current=page]:text-accent-ink; }
   .studio-code {
     @apply max-h-112 min-w-0 overflow-auto overscroll-contain rounded-md border border-line bg-editor p-3 font-mono text-[13px] leading-[1.65] whitespace-pre;
   }
