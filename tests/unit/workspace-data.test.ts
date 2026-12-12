@@ -54,12 +54,16 @@ test.each([
 });
 
 test.each([
-  [{ url: "file:///etc/passwd" }, /absolute/],
   [{ url: "http://username:password@localhost" }, /login credentials/],
   [{ method: "INVALID" }, /method/],
   [{ timeoutMs: 0 }, /Timeout/],
 ] as const)("rejects invalid request data %j", (change, message) => {
   expect(() => savedDraft({ ...draft, ...change })).toThrow(message);
+});
+
+test("stores an unsupported URL scheme as editor text", () => {
+  const url = "file:///draft-fixture.json";
+  expect(savedDraft({ ...draft, url }).url).toBe(url);
 });
 
 test("rejects invalid resource metadata and oversized drafts", () => {

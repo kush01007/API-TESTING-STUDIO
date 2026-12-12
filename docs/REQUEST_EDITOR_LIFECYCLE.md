@@ -1,6 +1,6 @@
-# Workbench request editor lifecycle
+# Primary Workbench request editor lifecycle
 
-These sections update Sections 8–11 of the Explorer, Resource Management & Editor Lifecycle brief for the development workbench.
+These sections describe the primary Workbench request editor lifecycle at `/`.
 
 ## 8. Independent request tabs
 
@@ -18,7 +18,9 @@ A save advances the saved snapshot for the content actually written. Edits made 
 
 In Account settings → Editor, select After Delay, On Focus Change, On Window Change, or Off. After Delay defaults to 1,000 ms of idle time per eligible edited tab. On Focus Change saves when focus leaves the request editor or the user switches away from the request. On Window Change saves when the browser window loses focus or the document becomes hidden. Off leaves saving to explicit actions. Only the mode and delay are stored in browser storage.
 
-Auto Save validates and sanitizes a changed request before writing. It uses PATCH with the existing workspace, project, folder, request ID, and saved revision. The server compares the revision inside the authorized workspace write transaction and returns HTTP 409 if another editor saved first. It uses the existing request timestamp, so the change requires no schema migration. A conflict keeps the draft and pauses Auto Save for that revision. Save as new keeps a separate copy. Reopening the request loads the current saved version. Routine Auto Save updates the editor status without a toast.
+Save and Auto Save store the request as a document. Empty or unfinished URLs, partial header and query rows, and invalid JSON text can be reopened for editing. The saved payload is bounded and scrubbed of recognizable credentials. The server stores body text in the existing JSON configuration and still reads previously saved structured bodies. Send validates the request for execution, resolves variables on the server and enforces the sandbox rules.
+
+Auto Save uses PATCH with the existing workspace, project, folder, request ID, and saved revision. The server compares the revision inside the authorized workspace write transaction and returns HTTP 409 if another editor saved first. A conflict keeps the draft and pauses Auto Save for that revision. Save as new keeps a separate copy. Reopening the request loads the current saved version. Routine Auto Save updates the editor status without a toast.
 
 ## 11. Unsaved changes
 

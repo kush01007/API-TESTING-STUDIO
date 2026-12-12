@@ -17,6 +17,14 @@
 
 ## Milestone Log
 
+### 2026-12-13 — Phase 4 route cutover checkpoint
+
+- Made the authenticated Workbench the primary page at `/`. Preserved the previous Playground as `/legacy`, guarded by development mode and the existing verified-session/workspace bootstrap. Removed the temporary `/workbench` and `/design-preview` routes and updated authentication return paths to the primary route.
+- Removed isolated `src/features/design-preview` modules after confirming no importers outside the prototype. Kept historical captures and review notes under `docs/design-preview`, and preserved all shared Playground and Workbench components.
+- The pre-cleanup stash attempt failed because Git could not write its index. An owner-authored checkpoint, `d041196` (Dec 13, 2026), then appeared in the branch reflog and contains the accumulated integration baseline. No commit or push was created by this task.
+- Added [CODEBASE_GUIDE.md](CODEBASE_GUIDE.md) and updated route/ownership guidance. The developer reported seven migrations up to date; no migration was applied. Live project identity verification and deletion of the specifically named disposable project remain pending.
+- Development and production route probes passed. Production returns login for signed-out `/`, 404 for `/legacy`, and redirects both temporary paths to `/`. The suite passed 176 tests across 23 files; TypeScript, ESLint and production build passed. The live project ownership/persistence verification and disposable-record cleanup remain blocked by the direct Prisma runtime query failure. Phase 4 remains in progress.
+
 ### 2026-12-13 — Integration stabilization checkpoint
 
 - Added horizontal editor-tab reordering in the integrated workbench. It reorders the existing tab snapshots in memory, preserving each request's draft, response, dirty state, and pending saves; no database operation is issued. Added a focused regression test for snapshot identity and state preservation.

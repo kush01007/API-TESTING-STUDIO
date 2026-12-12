@@ -2,9 +2,11 @@
 
 **Master Project Context & Final Feature Specification**  
 Version 1.0 | 1 December 2026 (IST)  
-Status: Project initialized; feature scope agreed; implementation pending.
+Status: Integrated Workbench is the primary application at `/`; Phase 4 cutover is in progress. See [Codebase Guide](docs/CODEBASE_GUIDE.md) and [Frontend Integration Plan](docs/FRONTEND_INTEGRATION_PLAN.md) for current route and verification status.
 
 > This is the single reference document for the project. Read it before planning or implementing new features. The final product scope is fixed; implementation will proceed one feature at a time. Do not introduce unrelated features or technologies without discussion.
+
+Future application feature development targets the primary Workbench at `/`. The prior Playground remains available at `/legacy` only as an authenticated development reference. The temporary `/workbench` and `/design-preview` routes and isolated design prototype components were removed after confirming they had no application or test importers.
 
 ## 1. Project at a glance
 
@@ -339,7 +341,7 @@ As of 12 December 2026 (IST):
 
 The current execution routes run in development mode and target the loopback sandbox, capturing redirect responses. Directly entered request credentials, imported configurations, test results, chains and trusted baselines stay temporary. Saved requests retain reusable placeholders and scrub literal credentials. Server-authorized runs can resolve encrypted environment secrets. Account settings have separate Profile, Authentication, Security and Sessions views. OpenAPI supports a subset of schema constraints and requires users to set ambiguous expected statuses. [API limits and supported options](docs/API_REFERENCE.md)
 
-The [frontend integration plan](docs/FRONTEND_INTEGRATION_PLAN.md) is the Phase 2–4 implementation reference. It maps current behavior to the approved design, lists deferred preview-only controls, and records the verification gates. The Phase 3 candidate is available for personal review at `/workbench` in development. Integrated tools share scoped draft and environment state. The root remains the working legacy app until Phase 4 acceptance and explicit cutover approval.
+The [frontend integration plan](docs/FRONTEND_INTEGRATION_PLAN.md) records the Phase 2–4 implementation history and verification gates. Its Phase 1–3 matrices describe earlier candidate states; use the current [Codebase Guide](docs/CODEBASE_GUIDE.md) and architecture status for live paths. The Workbench is now primary at `/`; the legacy Playground is development-only at `/legacy`. Integrated tools share scoped draft and environment state.
 
 Run `npm test` for the complete test suite or `npm run test:watch` while developing. Response expectations are set explicitly. A snapshot from the current API does not become a response assertion.
 

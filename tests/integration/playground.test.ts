@@ -115,7 +115,7 @@ test("rejects invalid URLs and development route size limits before an outbound 
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   vi.stubEnv("NODE_ENV", "development");
-  for (const url of ["relative", "https://example.invalid", "http://127.0.0.1:4001/api/test"]) {
+  for (const url of ["relative", "file:///draft-fixture.json", "https://example.invalid", "http://127.0.0.1:4001/api/test"]) {
     expect((await send(post({ url, method: "GET" }))).status).toBe(400);
   }
   const request = { url: `${sandboxOrigin}/api/test`, method: "POST", body: Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`f${i}`, "fixture"])) };

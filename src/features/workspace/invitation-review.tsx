@@ -53,7 +53,7 @@ export function WorkspaceInvitationReview({ signedIn, verified, workbench = fals
         return;
       }
       const workspace = await teamRequest<{ id?: string }>("invitation-context", action);
-      const destination = workbench ? "/workbench" : "/";
+      const destination = "/";
       window.location.replace(workspace.id ? `${destination}?workspace=${encodeURIComponent(workspace.id)}` : destination);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not complete the invitation action.");

@@ -1,6 +1,6 @@
 # AI API Testing Studio — System Architecture
 
-> **Status:** The local testing engine, Playground, persistent workspace and platform accounts are implemented. Historical run persistence is planned.
+> **Status:** The integrated Workbench is the primary application at `/`; the former Playground is retained at authenticated development-only `/legacy`. The temporary `/workbench` and `/design-preview` routes and isolated design-preview components have been removed. Historical run persistence is planned.
 > Nothing in this document claims runtime feature implementation unless explicitly marked as **Implemented**.
 
 ---
@@ -53,6 +53,8 @@ Target REST APIs
 - **PostgreSQL (via Prisma)** and **AI functionality (`src/ai`)** are supporting application modules for persistence, user management, and optional developer assistance — **not** mandatory dependencies of the core testing engine.
 
 ### Local Playground
+
+The Playground remains available at `/legacy` for authenticated development reference. New product work targets the Workbench at `/`. The temporary `/workbench` and `/design-preview` routes and isolated design prototype components have been removed; historical review captures remain under `docs/design-preview`. See [Codebase Guide](CODEBASE_GUIDE.md) for actual source responsibilities and request flow.
 
 The Playground owns the request draft and uses one persistent toolbar for Request, Tests and Regression. The shell keeps tool panels mounted while navigating so drafts and results persist. Applying an OpenAPI operation switches to Request and initializes the test rules. Generated tests are scoped to their input configuration, and a trusted regression baseline is tied to a fingerprint of its request and stored with the redacted response in page memory.
 

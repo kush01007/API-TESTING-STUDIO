@@ -205,6 +205,14 @@ test("fails closed on missing encryption configuration and generates previews wi
   expect(fetch).not.toHaveBeenCalled();
 });
 
+test("rejects an invalid resolved DELETE URL before executing a supported saved template", async () => {
+  const env = await create([{ name: "baseUrl", type: "text", value: "without-an-origin", enabled: true }]);
+  const reply = await manual(request("POST", { method: "DELETE", url: "{{baseUrl}}/v1/resource" }, "", scope(env.id)));
+  expect(reply.status).toBe(400);
+  expect((await reply.json()).message).toContain("valid absolute API URL");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 test("resolves the selected environment for suite and response assertions while masking echoed secrets", async () => {
   const env = await create();
   vi.mocked(fetch).mockImplementation(async (outbound) => Response.json({ echo: (await (outbound as Request).json()).message }, { status: 201 }));

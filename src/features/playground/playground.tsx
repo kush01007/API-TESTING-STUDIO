@@ -219,7 +219,7 @@ function WorkspaceEditor({ user, development, active, workspaces, initialSection
   }
 
   function openSavedRequest(request: SavedRequest, projectId: string, target: WorkspaceSection = "request") {
-    if (!request.method || !request.url || request.timeoutMs === null || !request.config || !request.collectionId) return;
+    if (!request.method || request.url === null || request.timeoutMs === null || !request.config || !request.collectionId) return;
     if (!replaceDraft() || !selectProject(projectId)) return;
     const values = editorValues({ method: request.method, url: request.url, timeoutMs: request.timeoutMs, config: request.config });
     setMethod(values.method);
@@ -229,7 +229,7 @@ function WorkspaceEditor({ user, development, active, workspaces, initialSection
     setHeaders(values.headers);
     setBodyText(values.bodyText);
     setAuthDraft(values.auth);
-    setRequestSection(request.config.auth.type !== "none" ? "auth" : request.config.body === undefined ? "params" : "body");
+    setRequestSection(request.config.auth.type !== "none" ? "auth" : values.bodyText ? "body" : "params");
     setImported(null);
     setResponse(null);
     setSaveError("");

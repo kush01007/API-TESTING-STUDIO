@@ -58,7 +58,7 @@ export async function finishGoogle(request: Request) {
     if (!challenge) return go(failure);
     const workbench = process.env.NODE_ENV === "development" && challenge.workbench === true;
     const account = workbench
-      ? "/workbench?view=account&google=" : "/account?google=";
+      ? "/?view=account&google=" : "/account?google=";
     failure = challenge.link ? account + "failed" : withWorkbenchReturn(failure, workbench);
     if (url.searchParams.get("error") === "access_denied") {
       return go(challenge.link ? account + "cancelled" : withWorkbenchReturn("/login?google=cancelled", workbench));
@@ -74,7 +74,7 @@ export async function finishGoogle(request: Request) {
     const session = await loginWithGoogle(identity, sessionToken);
     if (!session) return go(withWorkbenchReturn("/login?google=existing", workbench));
     await setSessionCookie(session);
-    return go(workbench ? "/workbench" : "/");
+    return go("/");
   } catch {
     return go(failure);
   }

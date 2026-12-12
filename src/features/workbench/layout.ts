@@ -15,27 +15,28 @@ type LayoutPreferences = {
 export function useLayoutPreference<K extends keyof LayoutPreferences>(
   key: K, initial: LayoutPreferences[K], valid: (value: unknown) => boolean, namespace = "workbench",
 ) {
-  const [value, setValue] = useState(initial);
   const storageKey = `studio.${namespace}.layout.${key}`;
+  const [preference, setPreference] = useState<{ key: string; value: LayoutPreferences[K] }>();
+  const value = preference?.key === storageKey ? preference.value : initial;
   const validate = useRef(valid);
-  const userChanged = useRef(false);
+  const pendingRead = useRef<number>(undefined);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      if (userChanged.current) return;
       try {
         const raw = localStorage.getItem(storageKey);
         const stored: unknown = raw === null ? undefined : JSON.parse(raw);
-        if (validate.current(stored)) setValue(stored as LayoutPreferences[K]);
+        if (validate.current(stored)) setPreference({ key: storageKey, value: stored as LayoutPreferences[K] });
       } catch { /* Storage may be unavailable in this browser. */ }
     });
+    pendingRead.current = frame;
     return () => cancelAnimationFrame(frame);
   }, [storageKey]);
-  useEffect(() => {
-    if (!userChanged.current) return;
-    try { localStorage.setItem(storageKey, JSON.stringify(value)); }
+  return [value, (next: LayoutPreferences[K]) => {
+    if (pendingRead.current !== undefined) cancelAnimationFrame(pendingRead.current);
+    setPreference({ key: storageKey, value: next });
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); }
     catch { /* Keep the preference in memory when storage is unavailable. */ }
-  }, [storageKey, value]);
-  return [value, (next: LayoutPreferences[K]) => { userChanged.current = true; setValue(next); }] as const;
+  }] as const;
 }
 
 export function within(value: unknown, min: number, max: number) {

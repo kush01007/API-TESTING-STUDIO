@@ -260,6 +260,57 @@ test("persists and loads incomplete requests directly under the selected project
   } }));
 });
 
+test("stores an unresolved URL template with a revision-checked DELETE method edit", async () => {
+  db.savedRequest.findUniqueOrThrow.mockResolvedValue({ updatedAt });
+  db.savedRequest.update.mockImplementation(async ({ data }) => ({ id: requestId, updatedAt: data.updatedAt }));
+  const template = "{{baseUrl}}/v1/resource";
+  const response = await requests.PATCH(req("PATCH", { ...scope, name: "Template", revision: updatedAt.toISOString(),
+    draft: { method: "DELETE", url: template, timeoutMs: 5200, config: { headers: [], queries: [], auth: { type: "none" } } } }));
+  expect(response.status).toBe(200);
+  expect(db.savedRequest.update).toHaveBeenCalledWith(expect.objectContaining({
+    where: requestScope, data: expect.objectContaining({ method: "DELETE", url: template }),
+  }));
+  const row = db.savedRequest.update.mock.calls[0][0].data;
+  db.savedRequest.findUniqueOrThrow.mockResolvedValue({ ...row, id: requestId, collectionId });
+  const reopened = await requests.GET(req("GET", undefined, "?" + new URLSearchParams(scope)));
+  expect(await reopened.json()).toMatchObject({ method: "DELETE", url: template, incomplete: false });
+});
+
+test("round-trips incomplete document text through the authorized save and load handlers", async () => {
+  for (const url of ["", "https://", "still typing", "{{baseUrl}/v1/resource"]) {
+    db.savedRequest.findUniqueOrThrow.mockResolvedValue({ updatedAt });
+    db.savedRequest.update.mockImplementation(async ({ data }) => ({ id: requestId, updatedAt: data.updatedAt }));
+    const settings = { url, method: "POST", timeoutMs: 5200, config: {
+      headers: [{ key: "", value: "value only" }, { key: "X-Draft ", value: "" }],
+      queries: [{ key: "", value: "{{partial" }], auth: { type: "none" }, bodyText: '{ "draft": ',
+    } };
+    const updated = await requests.PATCH(req("PATCH", { ...scope, name: "Unfinished document", revision: updatedAt.toISOString(), draft: settings }));
+    expect(updated.status).toBe(200);
+    expect(db.savedRequest.update).toHaveBeenLastCalledWith(expect.objectContaining({ where: requestScope }));
+    const row = db.savedRequest.update.mock.lastCall![0].data;
+    db.savedRequest.findUniqueOrThrow.mockResolvedValue({ ...row, id: requestId, collectionId });
+    const reopened = await requests.GET(req("GET", undefined, "?" + new URLSearchParams(scope)));
+    expect(await reopened.json()).toMatchObject(settings);
+  }
+});
+
+test("enforces credential and size restrictions on draft saves sent directly to the API", async () => {
+  const settings = { ...draft, url: "http://?token=fixture-url-token", config: {
+    headers: [{ key: "X-Trace", value: "fixture-body-token" }], queries: [], auth: { type: "none" }, bodyText: '{"password":"fixture-body-token',
+  } };
+  db.savedRequest.findUniqueOrThrow.mockResolvedValue({ updatedAt });
+  db.savedRequest.update.mockImplementation(async ({ data }) => ({ id: requestId, updatedAt: data.updatedAt }));
+  const body = { ...scope, name: "Unfinished document", revision: updatedAt.toISOString() };
+  expect((await requests.PATCH(req("PATCH", { ...body, draft: settings }))).status).toBe(200);
+  expect(JSON.stringify(db.savedRequest.update.mock.lastCall![0].data)).not.toMatch(/fixture-(body|url)-token/);
+  expect((await requests.PATCH(req("PATCH", { ...body, draft: { ...settings, url: "x".repeat(4097) } }))).status).toBe(400);
+  expect((await requests.PATCH(req("PATCH", { ...body, draft: { ...settings, url: "http://person:private@" } }))).status).toBe(400);
+  const deeplyNested = "[".repeat(26) + "0" + "]".repeat(26);
+  expect((await requests.PATCH(req("PATCH", { ...body, draft: { ...settings,
+    config: { ...settings.config, bodyText: deeplyNested } } }))).status).toBe(400);
+  expect(db.savedRequest.update).toHaveBeenCalledTimes(1);
+});
+
 test("returns flat project-scoped data as a recursive folder summary", async () => {
   const childId = "9d58b41f-ae92-4eed-9521-cace5eee4a13";
   db.project.findMany.mockResolvedValue([{

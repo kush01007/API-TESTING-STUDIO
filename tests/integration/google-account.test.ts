@@ -198,12 +198,12 @@ test("requires additional verification for non-hosted third-party Google emails"
   expect(googleIdentity({ ...sample, email_verified: false }, clientId, "nonce")).toBeNull();
 });
 
-test("returns a verified Google sign-in to the development workbench when requested", async () => {
+test("returns a verified Google sign-in to the primary application when requested", async () => {
   await startFlow("login", undefined, true);
-  expect((await finishFlow()).headers.get("Location")).toBe(`${studio}/workbench`);
+  expect((await finishFlow()).headers.get("Location")).toBe(`${studio}/`);
 });
 
-test("returns password-confirmed account linking to the development workbench", async () => {
+test("returns password-confirmed account linking to the primary application", async () => {
   const token = newOpaqueToken();
   cookie.set("studio-session", token);
   mock.db.session.findUnique.mockResolvedValue({ user: account });
@@ -211,5 +211,5 @@ test("returns password-confirmed account linking to the development workbench", 
   await startFlow("link", "correct password", true);
   mock.db.session.findUnique.mockResolvedValue({ id: "same-session" });
   mock.db.user.updateMany.mockResolvedValue({ count: 1 });
-  expect((await finishFlow()).headers.get("Location")).toBe(`${studio}/workbench?view=account&google=linked`);
+  expect((await finishFlow()).headers.get("Location")).toBe(`${studio}/?view=account&google=linked`);
 });

@@ -2,8 +2,8 @@
 
 import type { RequestExecutionResult } from "@/engine/types/response.types";
 import type { ImportedOperation } from "@/lib/imports/openApiMapping";
-import { newRequestDraft, type RequestDraft } from "@/features/playground/request-draft";
-import { editorValues, type SavedDraft, type SavedRequest } from "@/features/workspace/workspace-data";
+import { newRequestDraft, type DraftField, type RequestDraft } from "@/features/playground/request-draft";
+import { editorValues, savedRequestContent, type SavedDraft, type SavedRequest } from "@/features/workspace/workspace-data";
 
 export type RequestSection = "headers" | "params" | "body" | "auth";
 export type ResponseSection = "body" | "headers" | "raw";
@@ -14,7 +14,7 @@ export type RequestTab = {
   saved?: { name: string; revision: string; content?: SavedDraft };
   incomplete?: boolean;
   editedAt?: number;
-  saveFailure?: { snapshot: string; message: string; revisionConflict?: string };
+  saveFailure?: { snapshot: string; message: string; field?: DraftField; revisionConflict?: string };
   imported?: ImportedOperation;
   requestSection?: RequestSection; responseSection?: ResponseSection;
   reply?: { result: RequestExecutionResult; revision: number; environment: string };
@@ -47,8 +47,7 @@ export function draftKey({ draft, name }: Pick<RequestTab, "draft" | "name">) {
 export function isDirty(tab: RequestTab) { return tab.baseline !== draftKey(tab); }
 
 export function tabFromSaved(projectId: string, saved: SavedRequest): RequestTab {
-  const content = saved.method && saved.url && saved.timeoutMs && saved.config
-    ? { method: saved.method, url: saved.url, timeoutMs: saved.timeoutMs, config: saved.config } as SavedDraft : undefined;
+  const content = savedRequestContent(saved);
   const tab = { id: saved.id, instance: crypto.randomUUID(), projectId, folderId: saved.collectionId ?? undefined,
     savedId: saved.id, name: saved.name, draft: content ? editorValues(content) : newRequestDraft(), revision: 0,
     needsSecrets: content?.config.needsSecrets, incomplete: !content, saved: { name: saved.name, revision: saved.revision, content } };
@@ -78,7 +77,7 @@ export function renamePersistedTab(tab: RequestTab, name: string, rename: { revi
 export function currentSaveFailure(tab: RequestTab) {
   const failure = tab.saveFailure;
   return failure && (failure.snapshot === draftKey(tab) || (failure.revisionConflict && failure.revisionConflict === tab.saved?.revision))
-    ? failure.message : undefined;
+    ? failure : undefined;
 }
 
 export function receiveReply(tab: RequestTab, request: RequestTab, result: RequestExecutionResult, environment: string): RequestTab {

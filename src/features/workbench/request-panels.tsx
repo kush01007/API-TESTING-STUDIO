@@ -3,6 +3,7 @@
 import { useId, type CSSProperties } from "react";
 import { ChevronDown, ChevronUp, Maximize2, Minimize2 } from "lucide-react";
 import { RequestAuthEditor } from "@/features/playground/playground-auth";
+import { supportsRequestBody } from "@/features/playground/playground-config";
 import { JsonEditor } from "@/features/playground/workspace-code";
 import { Button, Tabs, TabPanel } from "@/features/playground/workspace-controls";
 import { KeyValueEditor } from "@/features/playground/request-rows";
@@ -22,11 +23,9 @@ export function RequestPanels({ tab, update, issue, split, setSplit, layout, set
   busy: boolean; canSend: boolean; stale: boolean; readonly: boolean;
 }) {
   const group = useId();
-  const selected = tab.requestSection ?? (tab.draft.bodyText ? "body" : "headers");
-  const invalidSection = requestSections.find(([section]) => section === issue?.field)?.[0];
-  const section = invalidSection ?? selected;
   const { draft } = tab;
-  const bodyAllowed = draft.method !== "GET" && draft.method !== "HEAD";
+  const bodyAllowed = supportsRequestBody(draft.method);
+  const section = tab.requestSection ?? (bodyAllowed && draft.bodyText ? "body" : "headers");
   const panelActions = (name: "request" | "response") => {
     const collapsed = layout === `${name}-collapsed`;
     const maximized = layout === `${name}-max`;
@@ -44,7 +43,7 @@ export function RequestPanels({ tab, update, issue, split, setSplit, layout, set
         {panelActions("request")}
       </div>
       <div className="dp-config-content">
-        {invalidSection && <p className="dp-field-error px-3 py-2" role="alert">{issue?.message}</p>}
+        {issue?.field === section && section !== "body" && <p className="dp-field-error px-3 py-2" role="alert">{issue.message}</p>}
         <fieldset disabled={readonly} className="flex min-h-0 min-w-0 flex-1 flex-col">
           <TabPanel group={group} id="headers" active={section === "headers"} className="overflow-auto">
             <KeyValueEditor label="Header" rows={draft.headers} credentialName={draft.auth.type === "api-key" ? draft.auth.name : undefined} onChange={(headers) => update({ headers })} />
@@ -53,9 +52,12 @@ export function RequestPanels({ tab, update, issue, split, setSplit, layout, set
             <KeyValueEditor label="Query parameter" rows={draft.queries} credentialName={draft.auth.type === "api-key" ? draft.auth.name : undefined} onChange={(queries) => update({ queries })} />
           </TabPanel>
           <TabPanel group={group} id="body" active={section === "body"} className="dp-body-editor">
-            <JsonEditor label="JSON body" value={draft.bodyText} onChange={(bodyText) => update({ bodyText })}
-              disabled={readonly || !bodyAllowed} fill />
-            <p className="dp-help-line">{bodyAllowed ? "Leave blank to send an empty body." : `${draft.method} requests are sent without a body.`}</p>
+            {!bodyAllowed && <div className="dp-body-unavailable">Body unavailable for {draft.method} requests.</div>}
+            <div className="dp-body-input" hidden={!bodyAllowed}>
+              <JsonEditor label="JSON body" value={draft.bodyText} onChange={(bodyText) => update({ bodyText })}
+                error={bodyAllowed && issue?.field === "body" ? issue.message : undefined}
+                placeholder="Enter an optional JSON body" validateWhileEditing={false} disabled={readonly || !bodyAllowed} fill />
+            </div>
           </TabPanel>
           <TabPanel group={group} id="auth" active={section === "auth"} className="overflow-auto p-3">
             <RequestAuthEditor draft={draft.auth} onChange={(auth) => update({ auth })} />

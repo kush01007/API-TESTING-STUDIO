@@ -4,10 +4,10 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { json } from "@codemirror/lang-json";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
-import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
+import { drawSelection, EditorView, keymap, lineNumbers, placeholder as editorPlaceholder } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { Check, Copy, ListTree } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "./workspace-controls";
 import { createClipboardFeedback, type ClipboardFeedback } from "./clipboard-feedback";
 import styles from "./workspace-code.module.css";
@@ -62,13 +62,16 @@ export function parseJson(text: string): unknown {
   });
 }
 
-export function JsonEditor({ value, onChange, label, disabled = false, compact = false, fill = false }: {
+export function JsonEditor({ value, onChange, label, disabled = false, compact = false, fill = false, placeholder, error, validateWhileEditing = true }: {
   value: string; onChange: (value: string) => void; label: string; disabled?: boolean; compact?: boolean; fill?: boolean;
+  placeholder?: string; error?: string; validateWhileEditing?: boolean;
 }) {
+  const errorId = useId();
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const readOnly = useRef(new Compartment());
-  const initial = useRef({ value, disabled, label });
+  const validation = useRef(new Compartment());
+  const initial = useRef({ value, disabled, label, placeholder });
   const updateValue = useRef(onChange);
   useEffect(() => { updateValue.current = onChange; }, [onChange]);
   useEffect(() => {
@@ -80,6 +83,8 @@ export function JsonEditor({ value, onChange, label, disabled = false, compact =
       extensions: [lineNumbers(), history(), keymap.of([...defaultKeymap, ...historyKeymap]), json(),
         syntaxHighlighting(highlight), drawSelection({ drawRangeCursor: false }),
         editorStyle, EditorView.contentAttributes.of({ "aria-label": start.label, spellcheck: "false" }),
+        ...(start.placeholder ? [editorPlaceholder(start.placeholder)] : []),
+        validation.current.of([]),
         readOnly.current.of([EditorState.readOnly.of(start.disabled), EditorView.editable.of(!start.disabled)]),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(externalChange))) {
@@ -109,6 +114,11 @@ export function JsonEditor({ value, onChange, label, disabled = false, compact =
     try { formatted = JSON.stringify(parseJson(value), null, 2); }
     catch { invalid = true; }
   }
+  const errorMessage = error ?? (validateWhileEditing && invalid && !disabled ? "Enter valid JSON with finite numbers." : undefined);
+  useEffect(() => {
+    view.current?.dispatch({ effects: validation.current.reconfigure(errorMessage
+      ? EditorView.contentAttributes.of({ "aria-invalid": "true", "aria-describedby": errorId }) : []) });
+  }, [errorId, errorMessage]);
 
   return <div className={`${styles.editor} min-w-0 ${compact ? "overflow-clip rounded-md border border-line" : ""} ${fill ? "lg:flex lg:min-h-0 lg:flex-1 lg:flex-col" : ""}`}>
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b border-line px-2 py-1">
@@ -123,7 +133,7 @@ export function JsonEditor({ value, onChange, label, disabled = false, compact =
     </div>
     <div ref={host} className={`min-w-0 ${compact ? "[--editor-height:9rem]" : ""} ${fill
       ? "lg:min-h-0 lg:flex-1 lg:[--editor-height:auto] lg:[&>.cm-editor]:h-full" : ""}`} />
-    {invalid && !disabled && <p role="status" className="border-t border-line px-3 py-2 text-xs text-negative">Enter valid JSON with finite numbers.</p>}
+    {errorMessage && <p id={errorId} role="status" className="border-t border-line px-3 py-2 text-xs text-negative">{errorMessage}</p>}
   </div>;
 }
 

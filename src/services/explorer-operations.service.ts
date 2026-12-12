@@ -7,7 +7,7 @@ import { projectScope } from "./project.service";
 import { recordWorkspaceActivity, type WorkspaceAccess, type WorkspaceTransaction } from "./workspace-access";
 
 export type ExplorerResource = { kind: "folder" | "request"; id: string };
-export type ExplorerOperation = "move" | "copy" | "delete";
+export type ExplorerOperation = "move" | "copy" | "duplicate" | "delete";
 
 function requestWhere(workspaceId: string, projectId: string, requestId: string) {
   return { id: requestId, projectId, project: projectScope(workspaceId, projectId) };
@@ -157,8 +157,13 @@ export async function operateExplorerResources(tx: WorkspaceTransaction, access:
     for (const child of folders.filter(({ parentCollectionId }) => parentCollectionId === sourceId)) await copyFolder(child.id, copy.id);
   }
   for (const item of resources) {
-    if (item.kind === "folder") await copyFolder(item.id, destinationId);
-    else await copyRequest(requests.get(item.id)!, destinationId);
+    if (item.kind === "folder") {
+      const parent = operation === "duplicate" ? parents.get(item.id) ?? null : destinationId;
+      await copyFolder(item.id, parent);
+    } else {
+      const source = requests.get(item.id)!;
+      await copyRequest(source, operation === "duplicate" ? source.collectionId : destinationId);
+    }
   }
   return { operation, resources: created, removedRequests: [], removedFolders: [] };
 }

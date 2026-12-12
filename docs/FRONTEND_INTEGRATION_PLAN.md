@@ -1,5 +1,9 @@
 # Frontend integration plan
 
+## Current cutover status
+
+The Workbench is now the primary application at `/`. The former Playground is preserved at `/legacy` for authenticated development reference. The former `/workbench` and `/design-preview` routes and isolated design prototype components have been removed after an owner-authored checkpoint and an import review; historical captures remain under `docs/design-preview`. See [Codebase Guide](CODEBASE_GUIDE.md) for the current structure. The audit matrix and Phase 1–3 checkpoints below are historical: their component links and candidate route descriptions refer to the implementation at those earlier checkpoints, not current source paths.
+
 ## Phase 1 checkpoint
 
 The approved Electric Blue preview supplies the presentation and interaction design. The existing application supplies the behavior and data contracts. Phase 1 audited both implementations. Phase 2 starts after explicit approval.
@@ -340,11 +344,11 @@ Automatic review rejected the live Neon write walkthrough because it could not v
 
 ### Phase 4 — Verification, cleanup and cutover
 
-1. Keep `src/app/page.tsx` pointing at the legacy implementation until the candidate passes acceptance. Run signed-in Chromium workflows against mocked fixtures first, then scoped persistence and local sandbox checks using a developer-designated disposable Neon branch. Use delivery/provider mocks by default and keep provider interoperability/delivery as a separately approved verification step.
-2. Run the full suite, lint, TypeScript and production build. Compare real request/result payloads, saved state, token and environment boundaries against Phase 1 and the [API reference](API_REFERENCE.md). Document any existing blocker separately from a migration regression.
-3. Switch the authenticated component at `src/app/page.tsx` after acceptance, preserving the server gates and recognised view URLs. Verify the production feature flags and public behavior. Maintain a straightforward legacy entry-point rollback through the agreed review window.
-4. Only after cutover and rollback review, retire replaced presentation from `src/features/playground/playground-workspace.tsx` and superseded parts of `playground.tsx`, plus duplicate markup/styles in replaced workspace/account components. Clean up the temporary candidate route and unnecessary `src/features/design-preview` fixtures/routes only after reference checks. Retain extracted controllers, validators, contracts, engines and any preview artifact explicitly retained for design reference.
-5. Update `PROJECT_CONTEXT.md`, `README.md`, `docs/ARCHITECTURE.md`, `docs/API_REFERENCE.md`, the development log and design documentation to reflect shipped routes and supported behavior. Keep deferred features marked accordingly. Cutover is done after supported flows, security tests, deployment checks and cleanup are approved.
+1. The authenticated Workbench is served from `src/app/page.tsx`; `src/app/legacy/page.tsx` retains the old Playground behind development and workspace authentication checks.
+2. The former `/workbench` and `/design-preview` routes and isolated `src/features/design-preview` modules have been removed; historical audit sections retain their former references for context.
+3. Preserve sandbox-only execution restrictions and all existing account, invitation, workspace and project authorization checks. Do not route new feature development to the legacy application.
+4. The local database status was independently confirmed by the developer as seven migrations, up to date. Verify application-level persistence and remove only the specifically authorized disposable project after confirming its identity. Do not reapply migrations.
+5. Run final automated, build and focused route checks. Review the accumulated worktree and retain a recoverable checkpoint before deleting legacy or prototype source.
 
 ## Acceptance checklist
 

@@ -32,7 +32,7 @@ export function AccountForm({ signup = false, configured, googleEnabled, notice,
     setPending(true);
     try {
       const response = await sendAccountRequest(signup ? "signup" : "login", input);
-      if (response.ok) { window.location.replace(workbench ? "/workbench" : "/"); return; }
+      if (response.ok) { window.location.replace("/"); return; }
       setError(await accountError(response));
     } catch {
       setError("Could not reach API Testing Studio. Try again.");

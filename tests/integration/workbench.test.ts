@@ -139,6 +139,59 @@ describe("workbench draft and response integration", () => {
     expect(() => buildRequestDraft({ ...authored, bodyText: "{" })).toThrow(RequestDraftError);
   });
 
+  it("Auto Saves a saved GET changed to DELETE with the same unresolved URL and scoped revision", async () => {
+    const template = "{{baseUrl}}/v1/resource";
+    const opened = tabFromSaved(scope.projectId, { ...saved, method: "GET", url: template });
+    const edited = changeDraft(opened, { method: "DELETE" }, 50);
+    expect(autoSaveDue(edited, defaultAutoSave)).toBe(1050);
+    const fetch = vi.fn().mockResolvedValue(Response.json({ id: saved.id, revision: "next-revision" }));
+    vi.stubGlobal("fetch", fetch);
+    const content = serializeRequestDraft(edited.draft);
+    const written = await writeWorkspaceRequest("workspace", scope, edited.name, content, edited.saved?.revision);
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ ...scope, revision: saved.revision, draft: { method: "DELETE", url: template } });
+    expect(isDirty(saveSnapshot(edited, edited, written, saved.collectionId, edited.name, content))).toBe(false);
+  });
+
+  it("keeps authored template components independent of execution query encoding", () => {
+    const template = "http://{{host}}:{{port}}/v1/{{id}}?source={{source}}";
+    const authored = { ...draft, method: "DELETE" as const, url: template, queries: [{ id: 0, key: "filter", value: "{{filter}}" }] };
+    expect(serializeRequestDraft(authored)).toMatchObject({ url: template, config: { queries: [{ key: "filter", value: "{{filter}}" }] } });
+    expect(buildRequestDraft(authored).url).toBe(template + "&filter={{filter}}");
+    const partial = { ...authored, url: "{{baseUrl}/v1/resource" };
+    expect(serializeRequestDraft(partial).url).toBe(partial.url);
+    expect(() => buildRequestDraft(partial)).toThrow(expect.objectContaining({ field: "url" }));
+  });
+
+  it("Auto Saves uneven rows and unfinished body text and reopens a draft with a blank URL", () => {
+    const opened = tabFromSaved(scope.projectId, saved);
+    const edited = changeDraft(opened, { url: "", bodyText: '{ "message": ',
+      headers: [{ id: 0, key: "", value: "still typing" }], queries: [{ id: 0, key: "filter", value: "{{part" }] }, 20);
+    expect(autoSaveDue(edited, defaultAutoSave)).toBe(1020);
+    const content = serializeRequestDraft(edited.draft);
+    const reopened = tabFromSaved(scope.projectId, { ...saved, ...content });
+    expect(reopened.draft).toEqual(edited.draft);
+    expect(isDirty(reopened)).toBe(false);
+    expect(() => buildRequestDraft(reopened.draft)).toThrow(expect.objectContaining({ field: "url" }));
+    expect(() => buildRequestDraft({ ...draft, bodyText: edited.draft.bodyText })).toThrow(expect.objectContaining({ field: "body" }));
+    expect(() => buildRequestDraft({ ...draft, headers: edited.draft.headers })).toThrow(expect.objectContaining({ field: "headers" }));
+    expect(() => buildRequestDraft({ ...draft, queries: edited.draft.queries })).toThrow(expect.objectContaining({ field: "params" }));
+    const head = { ...edited.draft, method: "HEAD" as const };
+    expect(serializeRequestDraft(head).config.bodyText).toBe(edited.draft.bodyText);
+    expect(buildRequestDraft({ ...head, url, headers: [], queries: [] }).body).toBeUndefined();
+  });
+
+  it("keeps only recognized credential references in unfinished drafts", () => {
+    const partial = { ...draft, url: "http://?api_key=fixture-literal&next={{part",
+      bodyText: '{"pass\\u0077ord":"draft-credential',
+      headers: [{ id: 0, key: "X-Trace", value: "draft-credential" }, { id: 1, key: "Authorization", value: "Bearer {{token}}" }] };
+    const content = serializeRequestDraft(partial);
+    expect(content).toMatchObject({ url: "http://?api_key=&next={{part", config: { bodyText: "", needsSecrets: true,
+      headers: [{ key: "X-Trace", value: "" }, { key: "Authorization", value: "Bearer {{token}}" }] } });
+    expect(JSON.stringify(content)).not.toContain("fixture-literal");
+    expect(JSON.stringify(content)).not.toContain("draft-credential");
+    expect(() => serializeRequestDraft({ ...draft, url: "http://user:fixture-literal@" })).toThrow("Remove login credentials");
+  });
+
   it("distinguishes successful transport of a sandbox HTTP error from transport-level execution errors", async () => {
     const http = { kind: "response", durationMs: 2, statusCode: 422, body: "Unprocessable", headers: [] };
     const fetch = vi.fn().mockResolvedValueOnce(Response.json(http)).mockResolvedValueOnce(Response.json(execution, { status: 502 }));

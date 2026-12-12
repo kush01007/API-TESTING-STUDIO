@@ -37,7 +37,7 @@ function VerificationWaiting({ user, emailEnabled, workbench }: { user: WaitingA
   const [cooldown, setCooldown] = useState(user.cooldownSeconds);
   const [correcting, setCorrecting] = useState(false);
 
-  useEffect(() => watchEmailVerification((destination) => window.location.replace(destination === "/" && workbench ? "/workbench" : withWorkbenchReturn(destination, workbench))), [workbench]);
+  useEffect(() => watchEmailVerification((destination) => window.location.replace(withWorkbenchReturn(destination, workbench))), [workbench]);
   useEffect(() => {
     if (cooldown <= 0) return;
     const timer = setTimeout(() => setCooldown((value) => Math.max(0, value - 1)), 1000);
@@ -112,7 +112,7 @@ type Result = "verified" | "expired" | "invalid";
 function VerificationResult({ result, signedIn, workbench }: { result: Result; signedIn: boolean; workbench: boolean }) {
   if (result === "verified") return <AccountFrame title="Email verified" icon={<CircleCheck size={21} />}
     description={signedIn ? "Your email has been confirmed." : "Your email has been confirmed. You can return to the browser where you signed up."}>
-    <Link href={signedIn ? workbench ? "/workbench" : "/" : withWorkbenchReturn("/login", workbench)} prefetch={false} className={`studio-primary ${accountPrimaryStyle} mt-6 inline-flex w-full hover:bg-action`}>
+    <Link href={signedIn ? "/" : withWorkbenchReturn("/login", workbench)} prefetch={false} className={`studio-primary ${accountPrimaryStyle} mt-6 inline-flex w-full hover:bg-action`}>
       {signedIn ? "Open studio" : "Go to sign in"}<ArrowRight size={15} aria-hidden="true" />
     </Link>
   </AccountFrame>;

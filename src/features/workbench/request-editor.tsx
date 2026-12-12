@@ -1,11 +1,10 @@
 /** Purpose: Presents the active request, scoped environment and real execution controls. */
 
 import { useState } from "react";
-import { Braces, LoaderCircle, Pencil, Save, Send } from "lucide-react";
+import { Braces, Check, CircleAlert, LoaderCircle, Pencil, Save, Send } from "lucide-react";
 import { Button, Dropdown, MethodSelect } from "@/features/playground/workspace-controls";
 import { RequestTimeoutDialog } from "@/features/playground/request-timeout-dialog";
-import { withQueryParameters, type RequestDraft } from "@/features/playground/request-draft";
-import { EnvironmentUrlPreview, EnvironmentVariableFeedback } from "@/features/workspace/environment-panel";
+import type { RequestDraft } from "@/features/playground/request-draft";
 import type { useProjectEnvironments } from "@/features/workspace/environment-client";
 import type { WorkspaceSection } from "@/features/workspace/workspace-location";
 import type { RequestTool } from "./request-tools";
@@ -14,7 +13,7 @@ import { ActionButton, InlineName, type NameEditor } from "./controls";
 import { RequestPanels, type EditorIssue, type PanelLayout } from "./request-panels";
 import { currentSaveFailure, isDirty, type RequestSection, type RequestTab, type ResponseSection } from "./request-tabs";
 
-export function RequestEditor({ tab, issue, update, naming, rename, save, saveAll, saveAllReason, send, busy, saving, readOnly, writeInProgress, canEdit, environments,
+export function RequestEditor({ tab, issue: editorIssue, update, naming, rename, save, saveAll, saveAllReason, send, busy, saving, readOnly, writeInProgress, canEdit, environments,
   stale, split, setSplit, layout, setLayout, view, navigate, addToChain, selectRequest, selectResponse }: {
   tab: RequestTab; issue?: EditorIssue; update: (patch: Partial<RequestDraft>) => void; naming: NameEditor | null;
   rename: () => void; save: (copy?: boolean) => void; saveAll: () => void; saveAllReason?: string; send: () => void;
@@ -29,13 +28,12 @@ export function RequestEditor({ tab, issue, update, naming, rename, save, saveAl
   const readonly = !canEdit || readOnly;
   const dirty = isDirty(tab);
   const saveFailure = dirty ? currentSaveFailure(tab) : undefined;
-  const saveStatus = canEdit ? saving ? "Saving…" : saveFailure ? "Save Failed" : dirty ? "Unsaved" : tab.savedId ? "Saved" : "" : "";
+  const issue = editorIssue ?? (saveFailure?.field ? saveFailure : undefined);
+  const saveState = !canEdit ? undefined : saving ? "saving" : saveFailure ? "failed" : dirty ? "unsaved" : tab.savedId ? "saved" : undefined;
+  const saveLabel = saveState ? { saving: "Saving…", failed: "Save failed", unsaved: "Unsaved", saved: "Saved" }[saveState] : undefined;
   const roleReason = canEdit ? undefined : "An editor role is required.";
   const sendReason = roleReason ?? (readOnly ? "Wait for the workspace change to finish." : busy ? "A request is in progress in this tab."
     : !environments.runnable ? "Wait for the environment to load or retry loading it." : undefined);
-  let template = draft.url;
-  try { template = withQueryParameters(draft.url, draft.queries); } catch { /* Field validation handles malformed query names. */ }
-
   return <div className="dp-active-editor" data-request-tool={view} role="tabpanel" id="dp-active-request" aria-labelledby={`dp-request-tab-${tab.id}`}>
     <header className="dp-request-header">
       <div className="dp-context">
@@ -57,7 +55,15 @@ export function RequestEditor({ tab, issue, update, naming, rename, save, saveAl
             aria-describedby="dp-request-save-status"
             title="Save request · Ctrl S" reason={roleReason ?? (writeInProgress ? "A workspace change is already in progress."
               : naming ? "Confirm the request name first." : tab.savedId && !dirty ? "The request is already saved." : undefined)}
-            onClick={() => save()}><Save size={14} /><span>Save</span>{dirty && <i className="dp-dot" aria-hidden="true" />}</ActionButton>
+            onClick={() => save()}><Save size={14} /><span>Save</span></ActionButton>
+          <span id="dp-request-save-status" className={saveState ? "dp-save-status" : "sr-only"} data-state={saveState} role="status"
+            title={saveState === "failed" ? saveFailure?.message : saveLabel}>
+            {saveState === "saved" && <Check size={13} aria-hidden="true" />}
+            {saveState === "unsaved" && <i className="dp-dot" aria-hidden="true" />}
+            {saveState === "saving" && <LoaderCircle size={13} className="dp-spinner" aria-hidden="true" />}
+            {saveState === "failed" && <CircleAlert size={13} aria-hidden="true" />}
+            <span className={saveState === "saved" ? "sr-only" : undefined}>{saveLabel}</span>
+          </span>
           <ActionMenu label="Request options" actions={[
             ...(canEdit ? [{ label: "Save All", shortcut: "Control+Shift+S", disabled: Boolean(saveAllReason), reason: saveAllReason, run: saveAll },
               { label: "Request timeout", disabled: readOnly, run: () => setTimeoutOpen(true) }] : []),
@@ -67,9 +73,7 @@ export function RequestEditor({ tab, issue, update, naming, rename, save, saveAl
           ]} />
         </div>
       </div>
-      <p id="dp-request-save-status" role="status" className={saveStatus ? `px-3.5 pb-1 text-xs ${saveFailure ? "text-negative" : "text-secondary"}` : "sr-only"}>
-        {saveStatus}{saveFailure && !issue ? ` · ${saveFailure}` : ""}
-      </p>
+      {!saving && saveFailure && !saveFailure.field && <p className="dp-field-error" role="alert">{saveFailure.message}</p>}
       <form id="studio-send-request" aria-label="Send a request" className="dp-execute" noValidate onSubmit={(event) => { event.preventDefault(); send(); }}>
         <div className="dp-url-group">
           {readonly ? <span className="dp-method dp-method-static">{draft.method}</span>
@@ -81,13 +85,8 @@ export function RequestEditor({ tab, issue, update, naming, rename, save, saveAl
           {busy ? <LoaderCircle size={14} className="dp-spinner" /> : <Send size={14} />}{busy ? "Sending…" : "Send"}
         </ActionButton>
       </form>
-      {issue && (!issue.field || issue.field === "url" || issue.field === "timeout") && <p id="dp-url-error" className="dp-field-error" role="alert">{issue.message}</p>}
+      {issue && (!issue.field || issue.field === "url" || issue.field === "timeout") && <p id={issue.field === "url" ? "dp-url-error" : undefined} className="dp-field-error" role="alert">{issue.message}</p>}
       {environments.error && <p className="dp-field-error flex items-center gap-2" role="alert">{environments.error}<Button onClick={environments.retry}>Retry environments</Button></p>}
-      <div className="dp-variable-feedback">
-        <EnvironmentUrlPreview template={template} catalog={environments} />
-        <EnvironmentVariableFeedback templates={[template, draft.method === "GET" || draft.method === "HEAD" ? "" : draft.bodyText,
-          ...draft.headers.map(({ value }) => value), draft.auth.username, draft.auth.value]} catalog={environments} />
-      </div>
       {tab.needsSecrets && <p className="dp-field-error text-warning">Credentials are omitted from saved requests. Use environment secret references or re-enter credentials when you reopen a request.</p>}
     </header>
     <nav className="dp-editor-nav" aria-label="Request tools">

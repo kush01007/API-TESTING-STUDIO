@@ -84,6 +84,33 @@ test("preflights bulk moves atomically when a destination name conflicts", async
   expect(db.collection.update).not.toHaveBeenCalled();
 });
 
+test("duplicates resources in their own persisted parents within one operation", async () => {
+  const response = await operations.POST(request({ projectId, operation: "duplicate", resources: [
+    { kind: "folder", id: folderId }, { kind: "request", id: requestId },
+  ] }));
+  expect(response.status).toBe(200);
+  expect(db.collection.create).toHaveBeenNthCalledWith(1, expect.objectContaining({
+    data: { name: "Parent (copy)", projectId, parentCollectionId: null },
+  }));
+  expect(db.savedRequest.create).toHaveBeenCalledTimes(1);
+
+  const nested = await operations.POST(request({ projectId, operation: "duplicate", resources: [{ kind: "folder", id: childId }] }));
+  expect(nested.status).toBe(200);
+  expect(db.collection.create).toHaveBeenLastCalledWith(expect.objectContaining({
+    data: { name: "Child (copy)", projectId, parentCollectionId: folderId },
+  }));
+  expect(db.savedRequest.create).toHaveBeenLastCalledWith(expect.objectContaining({
+    data: expect.objectContaining({ collectionId: "Child (copy)-new" }),
+  }));
+});
+
+test("rejects a paste destination on Duplicate so a copy cannot be nested by the caller", async () => {
+  const response = await operations.POST(request({ projectId, operation: "duplicate", destinationId: folderId,
+    resources: [{ kind: "folder", id: folderId }] }));
+  expect(response.status).toBe(400);
+  expect(db.collection.create).not.toHaveBeenCalled();
+});
+
 test("allows duplicate names for copies by generating a unique suffix", async () => {
   db.savedRequest.findMany.mockImplementation(async ({ where }) => where.collectionId === undefined ? [{ name: "Incomplete (copy)", collectionId: destinationId }] : []);
   const response = await operations.POST(request({ projectId, operation: "copy", resources: [{ kind: "request", id: requestId }], destinationId }));
