@@ -30,7 +30,7 @@ const folderRows = [
   { id: childId, name: "Child", parentCollectionId: folderId },
   { id: destinationId, name: "Destination", parentCollectionId: null },
 ];
-const saved = { id: requestId, projectId, collectionId: childId, name: "Incomplete", method: null, url: null, timeoutMs: null, config: null };
+const saved = { id: requestId, projectId, collectionId: childId, name: "Incomplete", method: null, url: null, timeoutMs: null, config: null, updatedAt: new Date(0) };
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -56,7 +56,8 @@ test("moves IDs in place and returns the refreshed project catalog", async () =>
   const response = await operations.POST(request({ projectId, operation: "move", resources: [{ kind: "request", id: requestId }], destinationId }));
   expect(response.status).toBe(200);
   expect(db.savedRequest.update).toHaveBeenCalledWith(expect.objectContaining({
-    where: expect.objectContaining({ id: requestId, projectId, project: { id: projectId, workspaceId } }), data: { collectionId: destinationId },
+    where: expect.objectContaining({ id: requestId, projectId, project: { id: projectId, workspaceId } }),
+    data: { collectionId: destinationId, updatedAt: saved.updatedAt },
   }));
   expect(db.savedRequest.create).not.toHaveBeenCalled();
   expect(db.project.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { workspaceId } }));

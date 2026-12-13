@@ -11,8 +11,14 @@ export function loadWorkspaceRequest(workspaceId: string | undefined, scope: Req
   return teamRequest<SavedRequest>(`requests?${query}`, "GET", undefined, signal, workspaceId);
 }
 
+export function locateWorkspaceRequest(workspaceId: string, projectId: string, requestId: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ projectId, requestId, lookup: "project" });
+  return teamRequest<SavedRequest>(`requests?${query}`, "GET", undefined, signal, workspaceId);
+}
+
 export function writeWorkspaceRequest(workspaceId: string | undefined, scope: { projectId: string; collectionId?: string | null; requestId?: string },
   name: string, draft?: SavedDraft, revision?: string) {
+  if (scope.requestId && !revision) throw new WorkspaceRequestError("Reopen this request to load its saved revision.", 400);
   return teamRequest<{ id: string; revision: string }>("requests", scope.requestId ? "PATCH" : "POST",
     { ...scope, name, draft, revision }, undefined, workspaceId);
 }
@@ -25,7 +31,7 @@ export async function renameWorkspaceRequest(workspaceId: string | undefined, sc
   if (revision && revision !== previousRevision) {
     throw new WorkspaceRequestError("This request changed elsewhere. Cancel renaming to keep the open draft or reopen the saved version.", 409);
   }
-  const written = await writeWorkspaceRequest(workspaceId, scope, name, draft, previousRevision);
+  const written = await writeWorkspaceRequest(workspaceId, scope, name, undefined, previousRevision);
   return { ...written, previousRevision };
 }
 

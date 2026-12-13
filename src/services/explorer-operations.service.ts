@@ -117,7 +117,9 @@ export async function operateExplorerResources(tx: WorkspaceTransaction, access:
     for (const item of resources) {
       const name = item.kind === "folder" ? folderById.get(item.id)!.name : requests.get(item.id)!.name;
       if (item.kind === "folder") await tx.collection.update({ where: collectionScope(access.id, projectId, item.id), data: { parentCollectionId: destinationId } });
-      else await tx.savedRequest.update({ where: requestWhere(access.id, projectId, item.id), data: { collectionId: destinationId } });
+      else await tx.savedRequest.update({ where: requestWhere(access.id, projectId, item.id),
+        // Relocation does not change the saved content revision.
+        data: { collectionId: destinationId, updatedAt: requests.get(item.id)!.updatedAt } });
       await recordWorkspaceActivity(tx, access, "updated", item.kind === "folder" ? "collection" : "saved request", item.id);
       moved.push({ kind: item.kind, sourceId: item.id, id: item.id, name });
     }

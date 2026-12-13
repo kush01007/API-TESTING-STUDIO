@@ -1,8 +1,9 @@
 /** Purpose: Defines and validates the browser-safe representation of a saved request. */
 
 import type { JsonValue, RequestAuth } from "@/engine/types/request.types";
-import { DEFAULT_TIMEOUT_MS, HTTP_METHODS, MAX_TIMEOUT_MS, supportsRequestBody } from "@/features/playground/playground-config";
+import { DEFAULT_TIMEOUT_MS, HTTP_METHODS, MAX_TIMEOUT_MS } from "@/features/playground/playground-config";
 import { safeCredentialReference } from "./request-template";
+import { scanAuthoredJson } from "./authored-json";
 
 export type RequestMethod = (typeof HTTP_METHODS)[number];
 export type RequestRow = { key: string; value: string };
@@ -149,11 +150,13 @@ export function savedDraft(value: unknown): SavedDraft {
   if (bodyText !== undefined && (typeof bodyText !== "string" || bodyText.length > WORKSPACE_BODY_LIMIT || bodyText.includes("\0") || !bodyText.isWellFormed())) {
     throw new WorkspaceInputError("The draft body is too large or contains invalid text characters.", "body");
   }
-  let rawBody = bodyText === undefined && supportsRequestBody(method) ? config.body : undefined;
+  let rawBody = bodyText === undefined ? config.body : undefined;
   let unsafeUnfinishedBody = false;
+  let cleanAuthoredBody: ReturnType<typeof scanAuthoredJson> | undefined;
   if (bodyText?.trim()) {
     try { rawBody = JSON.parse(bodyText); }
     catch { unsafeUnfinishedBody = unfinishedBodyHasCredentials(bodyText, sensitive, remember); }
+    if (rawBody !== undefined) cleanAuthoredBody = scanAuthoredJson(bodyText, sensitive, remember);
   }
   let nodes = 0;
   function inspectBody(value: unknown, depth = 0) {
@@ -172,8 +175,6 @@ export function savedDraft(value: unknown): SavedDraft {
     if (key && sensitive(key) && (typeof value !== "string" || !safeCredentialReference.test(value))) { needsSecrets = true; return ""; }
     if (typeof value === "string") return cleanText(value);
     if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return value;
-    // The JSON comparison represents an out-of-range number as null, so unchanged draft text is kept.
-    if (typeof value === "number" && bodyText !== undefined) return null;
     if (Array.isArray(value)) return value.map((item) => cleanBody(item));
     return Object.fromEntries(Object.entries(object(value)).map(([key, child]) => [key, cleanBody(child, key)]));
   }
@@ -205,12 +206,12 @@ export function savedDraft(value: unknown): SavedDraft {
   const safeQuery = cleanRows(urlQuery);
   const url = queryStart < 0 ? path : path + "?" + urlQuery.map(({ part, rawKey, value }, i) =>
     value === safeQuery[i].value ? part : rawKey + "=" + encodeURIComponent(safeQuery[i].value)).join("&");
-  const body = rawBody === undefined ? undefined : cleanBody(rawBody);
+  const body = bodyText !== undefined || rawBody === undefined ? undefined : cleanBody(rawBody);
   let safeBodyText = bodyText;
   if (bodyText !== undefined) {
     if (unsafeUnfinishedBody) { needsSecrets = true; safeBodyText = ""; }
-    else if (rawBody === undefined) safeBodyText = cleanText(bodyText);
-    else if (JSON.stringify(rawBody) !== JSON.stringify(body)) safeBodyText = JSON.stringify(body, null, 2);
+    else safeBodyText = cleanAuthoredBody ? cleanAuthoredBody(cleanText) : cleanText(bodyText);
+    if (safeBodyText !== bodyText) needsSecrets = true;
   }
   const safeHeaders = cleanRows(headers);
   const safeQueries = cleanRows(queries);

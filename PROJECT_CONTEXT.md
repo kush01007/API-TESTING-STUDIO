@@ -6,7 +6,7 @@ Status: Integrated Workbench is the primary application at `/`; Phase 4 cutover 
 
 > This is the single reference document for the project. Read it before planning or implementing new features. The final product scope is fixed; implementation will proceed one feature at a time. Do not introduce unrelated features or technologies without discussion.
 
-Future application feature development targets the primary Workbench at `/`. The prior Playground remains available at `/legacy` only as an authenticated development reference. The temporary `/workbench` and `/design-preview` routes and isolated design prototype components were removed after confirming they had no application or test importers.
+Future application feature development targets the primary Workbench at `/`. The prior Playground remains available at `/legacy` as an authenticated development reference. The development-only `/design-preview` route retains the approved visual blueprint for current and future screens and uses mock data. The temporary `/workbench` route was removed at cutover.
 
 ## 1. Project at a glance
 

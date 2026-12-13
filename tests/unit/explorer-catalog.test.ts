@@ -1,7 +1,7 @@
 /** Purpose: Verifies optimistic Explorer moves and rollback snapshots. */
 
 import { expect, test } from "vitest";
-import { optimisticCatalogMove } from "@/features/workspace/project-catalog";
+import { moveCatalogResources } from "@/features/workspace/project-catalog";
 import type { ProjectSummary } from "@/features/workspace/workspace-data";
 
 const project: ProjectSummary = {
@@ -11,11 +11,9 @@ const project: ProjectSummary = {
   ],
 };
 
-test("restores the untouched catalog snapshot after an optimistic move fails", () => {
-  const before = [project];
-  const operation = optimisticCatalogMove(before, project.id, [{ kind: "folder", id: "folder-a" }], "folder-b");
-
-  expect(operation.projects[0].collections.find(({ id }) => id === "folder-b")?.children.map(({ id }) => id)).toEqual(["folder-a"]);
-  expect(before[0].collections.map(({ id }) => id)).toEqual(["folder-a", "folder-b"]);
-  expect(operation.rollback()).toBe(before);
+test("projects optimistic moves without changing the authoritative catalog", () => {
+  const projected = moveCatalogResources(project, [{ kind: "folder", id: "folder-a" }], "folder-b");
+  expect(projected.collections.find(({ id }) => id === "folder-b")?.children.map(({ id }) => id)).toEqual(["folder-a"]);
+  expect(project.collections.map(({ id }) => id)).toEqual(["folder-a", "folder-b"]);
+  expect(moveCatalogResources(project, [{ kind: "folder", id: "folder-a" }], "missing")).toBe(project);
 });

@@ -177,9 +177,9 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
             aria-label={folder ? name : `${item.draft.method ?? "Incomplete"} ${name}`}
             draggable={canEdit && !pending} onDragStart={(event) => dragStart(event, resource)}
             onClick={(event) => {
+              if (!folder && !event.shiftKey && !event.ctrlKey && !event.metaKey) { clickRequest(id); return; }
               if (!select(resource, event)) return;
-              if (folder) toggleFolder(id);
-              else clickRequest(id);
+              toggleFolder(id);
             }}
             onKeyDown={(event) => {
               treeKey(event, resource, operations);

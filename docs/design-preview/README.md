@@ -4,6 +4,8 @@ The [current refinement review](REFINEMENT-REVIEW.md) contains the page-by-page 
 
 Open [http://127.0.0.1:3000/design-preview](http://127.0.0.1:3000/design-preview) with the project's development server running. The route opens Commerce API with four request tabs and a simulated registration response.
 
+This route is the retained visual blueprint for approved current and future features. Keep the prototype and its reference captures during routine cleanup. The source was restored from `d041196`, the Git checkpoint immediately before Phase 4 removed it. The Explorer and stylesheet from that checkpoint live alongside the preview so changes in the primary Workbench do not change the approved design.
+
 ## Review captures
 
 | Capture | Viewport |

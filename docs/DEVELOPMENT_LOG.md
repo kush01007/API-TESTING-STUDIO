@@ -17,6 +17,10 @@
 
 ## Milestone Log
 
+### 2026-12-13 — Original design preview restored
+
+- Restored `/design-preview` and its prototype from checkpoint `d041196`, immediately before Phase 4 removed it. Retained the checkpoint Explorer and stylesheet inside the preview so the approved current and future screens remain a development-only visual blueprint. Interactions use local fixtures. Preserve the preview during routine cleanup. [Design preview notes](design-preview/README.md)
+
 ### 2026-12-13 — Phase 4 route cutover checkpoint
 
 - Made the authenticated Workbench the primary page at `/`. Preserved the previous Playground as `/legacy`, guarded by development mode and the existing verified-session/workspace bootstrap. Removed the temporary `/workbench` and `/design-preview` routes and updated authentication return paths to the primary route.

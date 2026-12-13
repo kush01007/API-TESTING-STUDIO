@@ -6,6 +6,7 @@ import { executePlaygroundRequest } from "@/features/playground/playground-reque
 import { loadWorkspaceRequest, renameWorkspaceRequest, writeWorkspaceRequest } from "@/features/workspace/workspace-request-client";
 import { changeDraft, draftKey, isDirty, receiveReply, renamePersistedTab, reorderRequestTabs, replyIsStale, requestEvidenceKey, savedTabReferences, saveSnapshot, tabFromSaved, type RequestTab } from "@/features/workbench/request-tabs";
 import { autoSaveDue, defaultAutoSave, validAutoSave } from "@/features/workbench/auto-save";
+import { saveLocatedRequest } from "@/features/workbench/request-location";
 
 import { isWorkbenchReturn, withWorkbenchReturn } from "@/features/account/workbench-return";
 
@@ -207,7 +208,7 @@ describe("workbench draft and response integration", () => {
     })]);
   });
 
-  it("loads and renames only within the selected workspace and uses the last persisted configuration", async () => {
+  it("loads and renames only within the selected workspace using a revision-checked name-only update", async () => {
     const read = () => Response.json(saved);
     const wrote = () => Response.json({ id: saved.id, revision: "new-revision" });
     const fetch = vi.fn().mockResolvedValueOnce(read()).mockResolvedValueOnce(read()).mockResolvedValueOnce(wrote())
@@ -215,10 +216,32 @@ describe("workbench draft and response integration", () => {
     vi.stubGlobal("fetch", fetch);
     await expect(loadWorkspaceRequest("first", scope)).resolves.toEqual(saved);
     await renameWorkspaceRequest("first", scope, "New name");
-    await expect(writeWorkspaceRequest("second", scope, "Wrong workspace", saved)).rejects.toMatchObject({ status: 404 });
+    await expect(writeWorkspaceRequest("second", scope, "Wrong workspace", saved, saved.revision)).rejects.toMatchObject({ status: 404 });
     expect(fetch.mock.calls[1][0]).toContain("collectionId=folder");
-    expect(JSON.parse(fetch.mock.calls[2][1].body)).toMatchObject({ ...scope, name: "New name", revision: saved.revision, draft: { url } });
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ ...scope, name: "New name", revision: saved.revision });
     expect(fetch.mock.calls[2][1].headers["x-studio-workspace"]).toBe("first");
     expect(fetch.mock.calls[3][1].headers["x-studio-workspace"]).toBe("second");
+  });
+
+  it("does not retry a moved request against a newer revision", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ message: "Not found" }, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ ...saved, collectionId: "new-folder", revision: "competing-revision" }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(saveLocatedRequest("workspace", scope.projectId, saved.id, scope.collectionId, saved.name, saved, saved.revision))
+      .rejects.toMatchObject({ status: 409, code: "request-revision-conflict" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[1][0]).toContain("lookup=project");
+  });
+
+  it.each([
+    [{ code: "request-missing" }, "request-missing"],
+    [{}, "request-inaccessible"],
+  ])("keeps missing and inaccessible requests distinct from conflicts", async (payload, code) => {
+    const fetch = vi.fn().mockImplementationOnce(() => Response.json({ message: "Not found" }, { status: 404 }))
+      .mockImplementationOnce(() => Response.json({ message: "Not found", ...payload }, { status: 404 }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(saveLocatedRequest("workspace", scope.projectId, saved.id, scope.collectionId, saved.name, saved, saved.revision))
+      .rejects.toMatchObject({ status: 404, code });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });

@@ -18,14 +18,14 @@ import { HTTP_METHODS } from "@/features/playground/playground-config";
 import { EnvironmentPanel, EnvironmentSelector } from "@/features/workspace/environment-panel";
 import { executePlaygroundRequest } from "@/features/playground/playground-request-client";
 import type { RequestExecutionResult } from "@/engine/types/response.types";
-import { optimisticCatalogMove, useProjectCatalog } from "@/features/workspace/project-catalog";
+import { moveCatalogResources, useProjectCatalog } from "@/features/workspace/project-catalog";
 import { useProjectEnvironments } from "@/features/workspace/environment-client";
 import { teamRequest, WorkspaceRequestError } from "@/features/workspace/team-client";
 import { canEditWorkspace, type WorkspaceSummary } from "@/features/workspace/team-data";
 import { nameOf, type CollectionSummary, type ProjectSummary, type SavedRequest } from "@/features/workspace/workspace-data";
 import { WorkspaceDialog, type WorkspaceDialogConfig } from "@/features/workspace/workspace-library";
 import { workspaceLocation, type WorkspaceSection } from "@/features/workspace/workspace-location";
-import { loadWorkspaceRequest, operateWorkspaceResources, renameWorkspaceRequest, writeWorkspaceRequest } from "@/features/workspace/workspace-request-client";
+import { loadWorkspaceRequest, locateWorkspaceRequest, operateWorkspaceResources, renameWorkspaceRequest, writeWorkspaceRequest } from "@/features/workspace/workspace-request-client";
 import { ActionButton, Blank, Dialog, Divider, Toast, type NameEditor } from "./controls";
 import { defaultAutoSave, useAutoSave, validAutoSave } from "./auto-save";
 import { AutoSaveSettings } from "./auto-save-settings";
@@ -35,9 +35,11 @@ import { explorerFolderPath } from "./explorer-tree";
 import { WorkbenchProjects } from "./workbench-projects";
 import { isRequestTool, WorkbenchRequestTools } from "./request-tools";
 import { RequestEditor } from "./request-editor";
+import { catalogRequestLocation, requestFolder, saveLocatedRequest } from "./request-location";
+import { useSavedTabRestore } from "./saved-tab-restore";
 import type { MenuAction } from "./action-menu";
 import type { EditorIssue, PanelLayout } from "./request-panels";
-import { changeDraft, draftKey, isDirty, receiveReply, renamePersistedTab, reorderRequestTabs, replyIsStale, savedTabReferences, saveSnapshot, tabFromSaved, type RequestTab } from "./request-tabs";
+import { changeDraft, draftKey, isDirty, receiveReply, renamePersistedTab, reorderRequestTabs, replyIsStale, saveSnapshot, tabFromSaved, type RequestTab } from "./request-tabs";
 import "./workbench.css";
 
 type User = Parameters<typeof AccountMenu>[0]["user"];
@@ -56,14 +58,6 @@ type ExplorerFolderModel = Omit<CollectionSummary, "requests" | "children"> & {
   children: ExplorerFolderModel[];
 };
 
-function requestFolder(folders: ProjectSummary["collections"], requestId: string): string | null {
-  for (const folder of folders) {
-    if (folder.requests.some(({ id }) => id === requestId)) return folder.id;
-    const nested = requestFolder(folder.children, requestId);
-    if (nested) return nested;
-  }
-  return null;
-}
 function flattenCollections(folders: ProjectSummary["collections"]): ProjectSummary["collections"] {
   return folders.flatMap((folder) => [folder, ...flattenCollections(folder.children)]);
 }
@@ -149,11 +143,10 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   const [section, setSection] = useState<WorkbenchSection>(initialSection);
   const [projectId, setProjectId] = useState(initialProjectId);
   const catalog = useProjectCatalog(workspaceId, Boolean(workspaceId));
+  const [optimisticMove, setOptimisticMove] = useState<{ projectId: string; resources: ExplorerResourceRef[]; destinationId: string | null }>();
   const [deniedAt, setDeniedAt] = useState<number>();
   const scopeBlocked = !workspaceId || (deniedAt !== undefined && catalog.revision <= deniedAt);
   const project = scopeBlocked ? undefined : catalog.projects?.find(({ id }) => id === projectId);
-  const projectRef = useRef(project);
-  projectRef.current = project;
   const environments = useProjectEnvironments(workspaceId, project?.id);
   const scopedEnvironment = project && environments.active ? { projectId: project.id, environmentId: environments.active.id, revision: environments.active.updatedAt } : undefined;
   const [visitedProjects, setVisitedProjects] = useState(() => new Set(initialProjectId ? [initialProjectId] : []));
@@ -164,8 +157,6 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   const [activeVersion, setActiveVersion] = useState(0);
   const activeRef = useRef(active);
   activeRef.current = active;
-  const restoredTabScope = useRef<string | undefined>(undefined);
-  const restoringTabScope = useRef<string | undefined>(undefined);
   const [browseFolders, setBrowseFolders] = useState<Record<string, string | undefined>>({});
   const [teamSettingsOpened, setTeamSettingsOpened] = useState(initialSection === "settings");
   const [teamDirty, setTeamDirty] = useState(false);
@@ -201,6 +192,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   const [status, setStatus] = useState<{ text: string; error?: boolean; undo?: () => void }>();
   const [toastPause, setToastPause] = useState<Set<string>>(new Set());
   const operation = useRef<"foreground" | "background" | undefined>(undefined);
+  const queuedOpen = useRef<{ id: string; projectId: string; source: "editor" | "explorer" } | undefined>(undefined);
+  const openRef = useRef<(id: string, source: "editor" | "explorer", projectId: string) => void>(undefined);
   const sends = useRef(new Set<string>());
   const openRead = useRef<AbortController | undefined>(undefined);
   const mounted = useRef(false);
@@ -210,22 +203,19 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     return () => { mounted.current = false; openRead.current?.abort(); };
   }, []);
 
-  const isAccessible = (tab: RequestTab) => {
-    if (scopeBlocked || !workspaceId) return false;
+  const accessible = tabs.flatMap((tab) => {
+    if (scopeBlocked || !workspaceId) return [];
     const owner = catalog.projects?.find(({ id }) => id === tab.projectId);
-    if (!owner) return false;
-    if (!tab.savedId) return true;
-    if (tab.folderId === undefined) return Boolean(owner.requests.some(({ id }) => id === tab.savedId) || canEdit && isDirty(tab));
-    const folder = allCollections(owner).find(({ id }) => id === tab.folderId);
-    return Boolean(folder?.requests.some(({ id }) => id === tab.savedId) || canEdit && isDirty(tab));
-  };
-  const accessible = tabs.filter(isAccessible);
+    if (!owner) return [];
+    if (!tab.savedId) return [tab];
+    const location = catalogRequestLocation(owner, tab.savedId);
+    if (location === undefined) return canEdit && isDirty(tab) ? [tab] : [];
+    const folderId = location ?? undefined;
+    return [folderId === tab.folderId ? tab : { ...tab, folderId }];
+  });
   const currentTabs = accessible.filter((tab) => tab.projectId === project?.id);
   const activeId = project && active[project.id];
   const current = currentTabs.find(({ id }) => id === activeId) ?? (activeId ? currentTabs.at(-1) : undefined);
-  const savedTabState = JSON.stringify({ ids: currentTabs.flatMap(({ savedId }) => savedId ? [savedId] : []),
-    ...(current?.savedId ? { activeId: current.savedId } : {}) });
-  const tabStorageKey = workspaceId && project ? `studio.workbench:${workspaceId}:${project.id}.openTabs` : undefined;
   const folderPath = project ? explorerFolderPath(project.collections, current
     ? current.savedId ? requestFolder(project.collections, current.savedId) : current.folderId
     : browseFolders[project.id]) : [];
@@ -256,7 +246,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
       setDeniedAt(catalog.revision); openRead.current?.abort(); setLoading(undefined);
       catalog.refresh(); refreshWorkspaces();
     }
-    else if (problem instanceof WorkspaceRequestError && problem.status === 404) catalog.refresh();
+    else if (problem instanceof WorkspaceRequestError && (problem.status === 404 || problem.code === "request-revision-conflict")) catalog.refresh();
   }
   function scoped<T>(resource: string, method: string, body?: object) {
     if (!workspaceId || !canEdit) return Promise.reject(new Error("An editor role is required."));
@@ -269,13 +259,20 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     showProgress(true);
     try { return await run(); }
     catch (error) { onFailure(error); throw error; }
-    finally { operation.current = undefined; showProgress(false); }
+    finally {
+      operation.current = undefined;
+      showProgress(false);
+      const pending = queuedOpen.current;
+      queuedOpen.current = undefined;
+      if (pending && mounted.current) openRef.current?.(pending.id, pending.source, pending.projectId);
+    }
   }
 
   function go(view: WorkbenchSection, id = project?.id ?? projectId) {
     if (id !== project?.id && environmentDirty && !window.confirm("Discard unsaved changes to the current environment?")) return false;
     if (namingDirty && !window.confirm("Discard the unsubmitted Explorer name?")) return false;
     if (id !== project?.id) setEnvironmentDirty(false);
+    queuedOpen.current = undefined;
     openRead.current?.abort();
     setLoading(undefined);
     if (id) setVisitedProjects((before) => before.has(id) ? before : new Set([...before, id]));
@@ -317,15 +314,13 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     const next = { ...activeRef.current, [tab.projectId]: tab.id };
     activeRef.current = next;
     setActive(next);
+    if (source !== "restore") setActiveVersion((version) => version + 1);
     if (source === "explorer") return;
-    if (source === "editor") setActiveVersion((version) => version + 1);
     setSearch("");
     if (source === "restore" || !tab.savedId) return;
     const owner = catalog.projects?.find(({ id }) => id === tab.projectId);
     if (owner) revealFolder(owner, requestFolder(owner.collections, tab.savedId));
   }
-  const activateRef = useRef(activate);
-  activateRef.current = activate;
   function put(tab: RequestTab, source?: "editor" | "explorer") {
     setTabs((before) => before.some(({ id }) => id === tab.id) ? before : [...before, tab]);
     activate(tab, source);
@@ -333,9 +328,9 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   function patch(id: string, apply: (tab: RequestTab) => RequestTab) {
     setTabs((before) => before.map((item) => item.id === id ? apply(item) : item));
   }
-  async function open(id: string, owner = project, folderId: string | null = owner ? requestFolder(owner.collections, id) : null,
-    source: "editor" | "explorer" = "editor") {
-    if (!owner || !workspaceId || scopeBlocked || operation.current) return;
+  async function open(id: string, owner = project, source: "editor" | "explorer" = "editor") {
+    if (!owner || !workspaceId || scopeBlocked) return;
+    if (operation.current === "foreground") { queuedOpen.current = { id, projectId: owner.id, source }; return; }
     const existing = accessible.find((tab) => tab.projectId === owner.id && (tab.id === id || tab.savedId === id));
     if (existing) { openRead.current?.abort(); setLoading(undefined); activate(existing, source); setDrawerOpen(false); return; }
     if (openRead.current && !openRead.current.signal.aborted && loading === id) return;
@@ -344,7 +339,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     openRead.current = controller;
     setLoading(id);
     try {
-      const saved = await loadWorkspaceRequest(workspaceId, { projectId: owner.id, collectionId: folderId, requestId: id }, controller.signal);
+      const saved = await locateWorkspaceRequest(workspaceId, owner.id, id, controller.signal);
       if (!controller.signal.aborted && mounted.current) { put(tabFromSaved(owner.id, saved), source); setDrawerOpen(false); setStatus(undefined); }
     } catch (problem) {
       if (!controller.signal.aborted) { onFailure(problem); report(message(problem, "Could not open the request. Select it again to retry."), true); }
@@ -352,50 +347,18 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
       if (openRead.current === controller) { openRead.current = undefined; setLoading(undefined); }
     }
   }
+  openRef.current = (id, source, ownerId) => { if (project?.id === ownerId) void open(id, project, source); };
 
-  useEffect(() => {
-    const owner = projectRef.current;
-    if (!workspaceId || !owner || catalog.pending) return;
-    const scope = `${workspaceId}:${owner.id}`;
-    if (restoredTabScope.current === scope) return;
-    const key = `studio.workbench:${scope}.openTabs`;
-    let stored: ReturnType<typeof savedTabReferences>;
-    try { stored = savedTabReferences(JSON.parse(localStorage.getItem(key) ?? "null")); }
-    catch { stored = undefined; }
-    if (!stored?.ids.length) { restoredTabScope.current = scope; return; }
-    const controller = new AbortController();
-    restoringTabScope.current = scope;
-    void (async () => {
-      const restored: RequestTab[] = [];
-      for (const requestId of stored!.ids) {
-        const collectionId = requestFolder(owner.collections, requestId);
-        if (!owner.requests.some(({ id }) => id === requestId) && !collectionId) continue;
-        try {
-          const saved = await loadWorkspaceRequest(workspaceId, { projectId: owner.id, collectionId, requestId }, controller.signal);
-          if (controller.signal.aborted) return;
-          restored.push(tabFromSaved(owner.id, saved));
-        } catch { /* Deleted or inaccessible saved tabs are skipped; no draft data is restored. */ }
-      }
-      if (controller.signal.aborted) return;
-      restoringTabScope.current = undefined;
-      restoredTabScope.current = scope;
-      if (!restored.length) { setTabs((before) => before); return; }
+  const restore = useSavedTabRestore({
+    accountId: user.id, workspaceId, projectId: project?.id, catalogPending: catalog.pending,
+    open: { ids: currentTabs.flatMap(({ savedId }) => savedId ? [savedId] : []), activeId: current?.savedId },
+    onRestore: (restored, activeId) => {
+      if (!restored.length) return;
       setTabs((before) => [...before, ...restored.filter((tab) => !before.some(({ savedId }) => savedId === tab.savedId))]);
-      const selectedTab = restored.find(({ savedId }) => savedId === stored!.activeId) ?? restored.at(-1)!;
-      if (!activeRef.current[owner.id]) activateRef.current(selectedTab, "restore");
-    })();
-    return () => {
-      controller.abort();
-      if (restoringTabScope.current === scope) restoringTabScope.current = undefined;
-    };
-  }, [catalog.pending, projectId, workspaceId]);
-
-  useEffect(() => {
-    if (!tabStorageKey || !workspaceId || !projectId || restoringTabScope.current === `${workspaceId}:${projectId}` || restoredTabScope.current !== `${workspaceId}:${projectId}`) return;
-    try {
-      localStorage.setItem(tabStorageKey, savedTabState);
-    } catch { /* Restore in memory only when browser storage is unavailable. */ }
-  }, [projectId, savedTabState, tabStorageKey, workspaceId]);
+      const selected = restored.find(({ savedId }) => savedId === activeId) ?? restored.at(-1)!;
+      if (!activeRef.current[selected.projectId]) activate(selected, "restore");
+    },
+  });
   function createRequest(name = "Untitled request", folder: string | null = null, sample = false) {
     if (!project || !canEdit || operation.current) return;
     openRead.current?.abort(); setLoading(undefined);
@@ -476,30 +439,30 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
 
   async function persist(tab: RequestTab, destination: string | null | undefined, name: string, draft = serializeRequestDraft(tab.draft),
     options: { copy?: boolean; quiet?: boolean } = {}) {
+    if (!workspaceId) throw new Error("Choose an accessible workspace before saving.");
     const cleanName = nameOf(name);
     const { copy, quiet } = options;
     const requestId = copy ? undefined : tab.savedId;
     const previous = tab.saved;
     if (requestId && !previous?.revision) throw new Error("Reopen this request to load its saved revision.");
-    if (requestId && previous?.content && previous.name === cleanName && JSON.stringify(previous.content) === JSON.stringify(draft)) {
-      patch(tab.id, (next) => saveSnapshot(next, tab, { id: requestId, revision: previous.revision }, destination, cleanName, draft));
-      return;
-    }
     const temporaryId = !requestId || copy ? crypto.randomUUID() : undefined;
     if (temporaryId) catalog.rememberRequest(tab.projectId, destination ?? null,
       { id: temporaryId, name: cleanName, method: draft.method, incomplete: false, pending: true });
     if (!copy) setSavingRequest(tab.id);
     try {
-      const written = await writeWorkspaceRequest(workspaceId, { projectId: tab.projectId, collectionId: destination, requestId },
-        cleanName, draft, requestId ? previous?.revision : undefined);
-      if (copy) put(tabFromSaved(tab.projectId, { ...draft, ...written, collectionId: destination ?? null, name: cleanName, incomplete: false }));
-      else patch(tab.id, (next) => saveSnapshot(next, tab, written, destination, cleanName, draft));
+      const written = requestId
+        ? await saveLocatedRequest(workspaceId, tab.projectId, requestId, destination ?? null, cleanName, draft, previous!.revision)
+        : { ...await writeWorkspaceRequest(workspaceId, { projectId: tab.projectId, collectionId: destination },
+          cleanName, draft), collectionId: destination ?? null, relocated: false };
+      if (copy) put(tabFromSaved(tab.projectId, { ...draft, ...written, name: cleanName, incomplete: false }));
+      else patch(tab.id, (next) => saveSnapshot(next, tab, written, written.collectionId, cleanName, draft));
       if (!requestId || copy) catalog.rememberRequest(tab.projectId, destination ?? null,
         { id: written.id, name: cleanName, method: draft.method, incomplete: false, pending: true }, temporaryId);
-      if (previous?.name !== cleanName || previous?.content?.method !== draft.method || !requestId) {
+      if (written.relocated) catalog.relocateRequest(tab.projectId, written.id, written.collectionId);
+      if (written.relocated || previous?.name !== cleanName || previous?.content?.method !== draft.method || !requestId) {
         catalog.refresh();
       }
-      if (!quiet) { reveal(tab.projectId, ...(destination ? [destination] : [])); report("Request saved."); }
+      if (!quiet) { reveal(tab.projectId, ...(written.collectionId ? [written.collectionId] : [])); report("Request saved."); }
     } catch (problem) {
       if (temporaryId) catalog.forgetRequest(tab.projectId, destination ?? null, temporaryId);
       throw problem;
@@ -508,7 +471,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     }
   }
   function saveFailed(tab: RequestTab, problem: unknown) {
-    const conflict = problem instanceof WorkspaceRequestError && [404, 409].includes(problem.status);
+    const conflict = problem instanceof WorkspaceRequestError && problem.code === "request-revision-conflict";
     patch(tab.id, (next) => next.instance === tab.instance ? { ...next,
       saveFailure: { snapshot: draftKey(tab), message: message(problem, "Could not save the request."),
         field: problem instanceof RequestDraftError ? problem.field : undefined,
@@ -569,6 +532,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     }).catch((problem) => report(message(problem, "Could not save the requests."), true));
   }
   function forget(ids: string[]) {
+    restore.closeDuringRestore(tabs.flatMap((tab) => ids.includes(tab.id) && tab.savedId ? [tab.savedId] : []));
     if (current && ids.includes(current.id)) {
       const next = currentTabs.filter(({ id }) => !ids.includes(id)).at(-1);
       if (next) activate(next);
@@ -819,17 +783,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     if (!project || !workspaceId || !resources.length) return;
     if (operation.current || !canEdit) { report("Wait for the current workspace change to finish.", true); return; }
     const ownerId = project.id;
-    const beforeProjects = catalog.projects;
-    const beforeTabs = tabs;
-    const optimistic = kind === "move" && beforeProjects
-      ? optimisticCatalogMove(beforeProjects, ownerId, resources, destinationId) : undefined;
-    if (optimistic) {
-      const preview = optimistic.projects.find(({ id }) => id === ownerId);
-      catalog.replaceProjects(optimistic.projects);
-      if (preview) setTabs((currentTabs) => currentTabs.map((tab) => tab.projectId !== ownerId || !tab.savedId ? tab : {
-        ...tab, folderId: requestFolder(preview.collections, tab.savedId) ?? undefined,
-      }));
-    }
+    if (kind === "move") setOptimisticMove({ projectId: ownerId, resources, destinationId });
     return write(async () => {
       const result = await operateWorkspaceResources(workspaceId, ownerId, kind, resources, destinationId);
       catalog.replaceProjects(result.projects);
@@ -838,9 +792,6 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
         forget(tabs.filter(({ savedId }) => savedId && removed.has(savedId)).map(({ id }) => id));
         report(resources.length === 1 ? "Resource deleted." : `${resources.length} resources deleted.`);
       } else if (kind === "move") {
-        setTabs((before) => before.map((tab) => tab.projectId !== ownerId || !tab.savedId ? tab : {
-          ...tab, folderId: requestFolder(result.projects.find(({ id }) => id === ownerId)?.collections ?? [], tab.savedId) ?? undefined,
-        }));
         if (clearCutClipboard) setResourceClipboard(undefined);
         const refreshed = result.projects.find(({ id }) => id === ownerId);
         if (refreshed) revealFolder(refreshed, destinationId);
@@ -850,9 +801,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
         report(resources.length === 1 ? "Resource duplicated." : `${resources.length} resources copied.`);
       }
     }).catch((problem) => {
-      if (optimistic) { catalog.replaceProjects(optimistic.rollback()); setTabs(beforeTabs); }
       report(message(problem, "Could not complete the Explorer operation. No resources were changed."), true); throw problem;
-    });
+    }).finally(() => { if (kind === "move") setOptimisticMove(undefined); });
   }
 
   function setResourceClipboardAction(action: "cut" | "copy" | "paste", resources: ExplorerResourceRef[], destinationId: string | null) {
@@ -954,10 +904,12 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     requestAnimationFrame(() => shell.current?.querySelector<HTMLInputElement>('input[aria-label="Find requests"]')?.focus());
   }
 
-  const tree = project && { id: project.id, name: project.name,
-    requests: project.requests.map((request) => ({ id: request.id, draft: { ...request,
+  const explorerProject = project && optimisticMove?.projectId === project.id
+    ? moveCatalogResources(project, optimisticMove.resources, optimisticMove.destinationId) : project;
+  const tree = explorerProject && { id: explorerProject.id, name: explorerProject.name,
+    requests: explorerProject.requests.map((request) => ({ id: request.id, draft: { ...request,
       url: accessible.find(({ savedId }) => savedId === request.id)?.draft.url } })),
-    folders: project.collections.map(function mapFolder(folder): ExplorerFolderModel {
+    folders: explorerProject.collections.map(function mapFolder(folder): ExplorerFolderModel {
       return { ...folder, requests: folder.requests.map((request) => ({ id: request.id, draft: { ...request,
         url: accessible.find(({ savedId }) => savedId === request.id)?.draft.url } })),
         children: folder.children.map(mapFolder) };
@@ -1015,7 +967,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
               setBrowseFolders((before) => ({ ...before, [project.id]: id }));
               revealFolder(project, id);
               const first = (id ? allCollections(project).find((folder) => folder.id === id)?.requests : project.requests)?.[0];
-              if (first) void open(first.id, project, id || null);
+              if (first) void open(first.id, project);
               else {
                 openRead.current?.abort();
                 setLoading(undefined);
@@ -1028,7 +980,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
           <Dropdown label="Request" value={current?.id ?? ""} className="dp-scope-choice dp-request-choice"
             options={[{ value: "", label: "Choose request" }, ...(current ? [{ value: current.id, label: current.name }] : []),
               ...breadcrumbRequests.map(({ id, name }) => ({ value: id, label: name }))]}
-            onChange={(id) => { if (id) void open(id, project, breadcrumbFolder?.id ?? null); }} />
+            onChange={(id) => { if (id) void open(id, project); }} />
         </>}
       </nav>
       <div className="dp-header-actions">
@@ -1051,7 +1003,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
           <Explorer key={project?.id} canEdit={canEdit && !writeInProgress} project={tree} active={current?.savedId} selectionVersion={activeVersion} search={search} setSearch={setSearch}
             collapsed={collapsed} toggle={(id) => {
               setCollapsed((before) => before.has(id) ? new Set([...before].filter((key) => key !== id)) : new Set([...before, id]));
-            }} clickRequest={(id) => { void open(id, project, project ? requestFolder(project.collections, id) : null, "explorer"); }}
+            }} clickRequest={(id) => { void open(id, project, "explorer"); }}
             startNaming={startNaming} naming={naming && naming.kind !== "project" ? naming : null}
             nameInput={{ value: naming?.value ?? "", change: (value) => { if (naming && !operation.current) setNaming({ ...naming, value }); } }}
             commit={commitName} cancel={closeNaming}
@@ -1104,6 +1056,9 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
       <main className="dp-main">
         {workspaceError && <Notice tone="error" action={<Button onClick={refreshWorkspaces}>Retry workspaces</Button>}>{workspaceError}</Notice>}
         {editor && catalog.error && <Notice tone="error" action={<Button onClick={() => { catalog.refresh(); refreshWorkspaces(); }}>Retry projects</Button>}>{catalog.error}</Notice>}
+        {editor && restore.retryable > 0 && <Notice tone="error" action={<Button onClick={restore.retry}>Retry tabs</Button>}>
+          Some saved tabs could not be opened. Their references have been kept.
+        </Notice>}
         {status && <Toast text={status.text} tone={status.error ? "error" : "success"} undo={status.undo} dismiss={() => setStatus(undefined)}
           pause={(source) => pauseToast(source, true)} resume={(source) => pauseToast(source, false)} />}
         {section === "projects" && <WorkbenchProjects catalog={catalog} workspace={workspace} canEdit={canEdit} create={createProject} open={openProject}
@@ -1182,7 +1137,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     </footer>
     {dialog && <WorkspaceDialog dialog={dialog.config} collections={dialog.collectionOptions ?? (dialog.project ? allCollections(dialog.project) : [])} initialCollection={dialog.folder ?? null}
       collectionLabel="Folder" onClose={() => setDialog(undefined)} />}
-    {choice && <DraftDecision choice={choice} tabs={modified} projects={catalog.projects ?? []} titleEdit={titleEdit} canEdit={canEdit}
+    {choice && <DraftDecision choice={choice} tabs={modified.map((tab) => accessible.find(({ id }) => id === tab.id) ?? tab)} projects={catalog.projects ?? []} titleEdit={titleEdit} canEdit={canEdit}
       close={() => setChoice(undefined)} save={saveClosing} />}
   </div>;
 }

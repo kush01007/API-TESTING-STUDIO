@@ -2,7 +2,7 @@
 
 ## Current cutover status
 
-The Workbench is now the primary application at `/`. The former Playground is preserved at `/legacy` for authenticated development reference. The former `/workbench` and `/design-preview` routes and isolated design prototype components have been removed after an owner-authored checkpoint and an import review; historical captures remain under `docs/design-preview`. See [Codebase Guide](CODEBASE_GUIDE.md) for the current structure. The audit matrix and Phase 1–3 checkpoints below are historical: their component links and candidate route descriptions refer to the implementation at those earlier checkpoints, not current source paths.
+The Workbench is now the primary application at `/`. The former Playground is preserved at `/legacy` for authenticated development reference. `/design-preview` retains the approved development-only visual blueprint with its mock interactions and future screens. The former `/workbench` integration route was removed at cutover. See the [Codebase Guide](CODEBASE_GUIDE.md) and [design preview notes](design-preview/README.md). The audit matrix and Phase 1–3 checkpoints below describe their historical implementation.
 
 ## Phase 1 checkpoint
 
@@ -345,7 +345,7 @@ Automatic review rejected the live Neon write walkthrough because it could not v
 ### Phase 4 — Verification, cleanup and cutover
 
 1. The authenticated Workbench is served from `src/app/page.tsx`; `src/app/legacy/page.tsx` retains the old Playground behind development and workspace authentication checks.
-2. The former `/workbench` and `/design-preview` routes and isolated `src/features/design-preview` modules have been removed; historical audit sections retain their former references for context.
+2. The former `/workbench` integration route was removed. `/design-preview` and its isolated modules were restored from the pre-cutover Git checkpoint after this phase to preserve the visual blueprint.
 3. Preserve sandbox-only execution restrictions and all existing account, invitation, workspace and project authorization checks. Do not route new feature development to the legacy application.
 4. The local database status was independently confirmed by the developer as seven migrations, up to date. Verify application-level persistence and remove only the specifically authorized disposable project after confirming its identity. Do not reapply migrations.
 5. Run final automated, build and focused route checks. Review the accumulated worktree and retain a recoverable checkpoint before deleting legacy or prototype source.

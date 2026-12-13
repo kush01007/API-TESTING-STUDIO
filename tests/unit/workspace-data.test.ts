@@ -20,7 +20,7 @@ test("round trips the editor draft and preserves query ordering, nested JSON and
   });
   expect(JSON.parse(editorValues(serialized).bodyText)).toEqual(draft.config.body);
   expect(editorValues(savedDraft({ ...draft, config: { ...draft.config, body: null } })).bodyText).toBe("null");
-  expect(editorValues(savedDraft({ ...draft, method: "GET" })).bodyText).toBe("");
+  expect(JSON.parse(editorValues(savedDraft({ ...draft, method: "GET" })).bodyText)).toEqual(draft.config.body);
 });
 
 test("retains an API-key scheme and removes raw credentials from config, URLs, and body fields", () => {

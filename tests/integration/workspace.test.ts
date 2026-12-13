@@ -7,7 +7,7 @@ import * as collections from "@/app/api/workspace/collections/route";
 import * as requests from "@/app/api/workspace/requests/route";
 
 const db = vi.hoisted(() => ({
-  project: { findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+  project: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
   collection: { create: vi.fn(), findUniqueOrThrow: vi.fn(), findMany: vi.fn(), update: vi.fn(), delete: vi.fn() },
   savedRequest: { create: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn(), delete: vi.fn() },
   workspaceMember: { findUnique: vi.fn() },
@@ -116,7 +116,7 @@ test("rejects ownerless and another account's projects and all nested operations
   });
 
   expect(await (await projects.GET(req("GET"))).json()).toEqual({ projects: [] });
-  const patch = req("PATCH", { ...scope, name: "Fixture", draft });
+  const patch = req("PATCH", { ...scope, name: "Fixture", draft, revision: updatedAt.toISOString() });
   const search = "?" + new URLSearchParams(scope);
   for (const response of await Promise.all([
     projects.PATCH(req("PATCH", { ...scope, name: "Fixture" })),
@@ -256,7 +256,7 @@ test("persists and loads incomplete requests directly under the selected project
     revision: updatedAt.toISOString() }));
   expect(completed.status).toBe(200);
   expect(db.savedRequest.update).toHaveBeenCalledWith(expect.objectContaining({ where: {
-    id: requestId, projectId, collectionId: null, project: { id: projectId, workspaceId: ownerId },
+    id: requestId, projectId, collectionId: null, project: { id: projectId, workspaceId: ownerId }, updatedAt,
   } }));
 });
 
@@ -268,7 +268,7 @@ test("stores an unresolved URL template with a revision-checked DELETE method ed
     draft: { method: "DELETE", url: template, timeoutMs: 5200, config: { headers: [], queries: [], auth: { type: "none" } } } }));
   expect(response.status).toBe(200);
   expect(db.savedRequest.update).toHaveBeenCalledWith(expect.objectContaining({
-    where: requestScope, data: expect.objectContaining({ method: "DELETE", url: template }),
+    where: { ...requestScope, updatedAt }, data: expect.objectContaining({ method: "DELETE", url: template }),
   }));
   const row = db.savedRequest.update.mock.calls[0][0].data;
   db.savedRequest.findUniqueOrThrow.mockResolvedValue({ ...row, id: requestId, collectionId });
@@ -286,7 +286,7 @@ test("round-trips incomplete document text through the authorized save and load 
     } };
     const updated = await requests.PATCH(req("PATCH", { ...scope, name: "Unfinished document", revision: updatedAt.toISOString(), draft: settings }));
     expect(updated.status).toBe(200);
-    expect(db.savedRequest.update).toHaveBeenLastCalledWith(expect.objectContaining({ where: requestScope }));
+    expect(db.savedRequest.update).toHaveBeenLastCalledWith(expect.objectContaining({ where: { ...requestScope, updatedAt } }));
     const row = db.savedRequest.update.mock.lastCall![0].data;
     db.savedRequest.findUniqueOrThrow.mockResolvedValue({ ...row, id: requestId, collectionId });
     const reopened = await requests.GET(req("GET", undefined, "?" + new URLSearchParams(scope)));
@@ -333,10 +333,10 @@ test("reports missing or cross-project references without exposing database erro
   db.savedRequest.findUniqueOrThrow.mockRejectedValue({ code: "P2025", message: "hidden" });
   const created = await collections.POST(req("POST", { projectId, name: "Missing parent" }));
   expect(created.status).toBe(404);
-  const patched = await requests.PATCH(req("PATCH", { ...scope, name: "Fixture", draft }));
+  const patched = await requests.PATCH(req("PATCH", { ...scope, name: "Fixture", draft, revision: updatedAt.toISOString() }));
   expect(patched.status).toBe(404);
   expect(await patched.text()).not.toContain("hidden");
-  expect(db.savedRequest.findUniqueOrThrow).toHaveBeenCalledWith({ where: requestScope, select: { updatedAt: true } });
+  expect(db.savedRequest.findUniqueOrThrow).toHaveBeenCalledWith(expect.objectContaining({ where: requestScope, select: expect.objectContaining({ updatedAt: true }) }));
   expect(db.savedRequest.update).not.toHaveBeenCalled();
 });
 
@@ -380,9 +380,63 @@ test("rejects a replayed request revision and leaves the newer scoped request in
   expect(stale.status).toBe(409);
   expect((await stale.json()).message).toContain("changed elsewhere");
   expect((await requests.PATCH(req("PATCH", { ...body, revision: "invalid" }))).status).toBe(400);
-  expect(db.savedRequest.findUniqueOrThrow).toHaveBeenCalledWith({ where: requestScope, select: { updatedAt: true } });
+  expect(db.savedRequest.findUniqueOrThrow).toHaveBeenCalledWith(expect.objectContaining({ where: requestScope, select: expect.objectContaining({ updatedAt: true }) }));
   expect(db.savedRequest.update).toHaveBeenCalledTimes(1);
   expect(db.workspaceActivity.create).toHaveBeenCalledTimes(1);
+});
+
+test("requires revisions and distinguishes partial updates from an explicit clear", async () => {
+  db.savedRequest.findUniqueOrThrow.mockResolvedValue({ updatedAt });
+  db.savedRequest.update.mockImplementation(({ data }) => ({ id: requestId, updatedAt: data.updatedAt }));
+  const revision = updatedAt.toISOString();
+  expect((await requests.PATCH(req("PATCH", { ...scope, name: "Rename only" }))).status).toBe(400);
+  expect((await requests.PATCH(req("PATCH", { ...scope, revision }))).status).toBe(400);
+  expect(db.savedRequest.update).not.toHaveBeenCalled();
+  expect((await requests.PATCH(req("PATCH", { ...scope, revision, name: "Rename only" }))).status).toBe(200);
+  expect(db.savedRequest.update.mock.lastCall![0].data).toEqual({ name: "Rename only", updatedAt: expect.any(Date) });
+  expect((await requests.PATCH(req("PATCH", { ...scope, revision, draft }))).status).toBe(200);
+  expect(db.savedRequest.update.mock.lastCall![0].data).not.toHaveProperty("name");
+  db.savedRequest.findUniqueOrThrow.mockResolvedValue({ ...draft, updatedAt });
+  expect((await requests.PATCH(req("PATCH", { ...scope, revision, draft: { url: "partial", config: { bodyText: "{ " } } }))).status).toBe(200);
+  expect(db.savedRequest.update.mock.lastCall![0].data).toMatchObject({ method: draft.method, url: "partial", timeoutMs: draft.timeoutMs,
+    config: { headers: draft.config.headers, queries: draft.config.queries, bodyText: "{ " } });
+  expect((await requests.PATCH(req("PATCH", { ...scope, revision, draft: { method: "GET" } }))).status).toBe(200);
+  expect(db.savedRequest.update.mock.lastCall![0].data).toMatchObject({ method: "GET", config: { body: { email: "test@example.test", password: "" } } });
+  expect((await requests.PATCH(req("PATCH", { ...scope, revision, draft: null }))).status).toBe(200);
+  expect(db.savedRequest.update.mock.lastCall![0].data).toMatchObject({ url: null, method: null, timeoutMs: null });
+});
+
+test("protects duplicate sensitive JSON properties on writes, existing reads, and copies", async () => {
+  const dummy = "duplicate-member-dummy";
+  const bodyText = `{"s\\u0065cret":"${dummy}","secret":"","notes":"${dummy}","${dummy}":true,"n":1e5000,"value":1,"value":2}`;
+  const input = { ...draft, config: { ...draft.config, bodyText } };
+  db.savedRequest.create.mockResolvedValue({ id: requestId, updatedAt });
+  db.savedRequest.findUniqueOrThrow.mockResolvedValue({ ...input, id: requestId, collectionId, name: "Fixture", updatedAt });
+  const sanitized = '{"s\\u0065cret":"","secret":"","notes":"","":true,"n":1e5000,"value":1,"value":2}';
+  expect((await requests.POST(req("POST", { projectId, collectionId, name: "Fixture", draft: input }))).status).toBe(201);
+  expect(db.savedRequest.create.mock.lastCall![0].data.config.bodyText).toBe(sanitized);
+  const loaded = await requests.GET(req("GET", undefined, "?" + new URLSearchParams(scope)));
+  expect((await loaded.json()).config.bodyText).toBe(sanitized);
+  expect((await requests.POST(req("POST", { projectId, collectionId, sourceId: requestId }))).status).toBe(201);
+  expect(db.savedRequest.create.mock.lastCall![0].data.config.bodyText).toBe(sanitized);
+});
+
+test("resolves a stable request ID only after verifying project scope", async () => {
+  const search = "?" + new URLSearchParams({ projectId, requestId, lookup: "project" });
+  const lookup = () => requests.GET(req("GET", undefined, search));
+  db.project.findUnique.mockResolvedValueOnce(null).mockResolvedValue({ id: projectId });
+  const inaccessible = await lookup();
+  expect(inaccessible.status).toBe(404);
+  expect((await inaccessible.json()).code).toBe("request-inaccessible");
+  expect(db.savedRequest.findUniqueOrThrow).not.toHaveBeenCalled();
+  db.savedRequest.findUniqueOrThrow.mockRejectedValueOnce({ code: "P2025" })
+    .mockResolvedValueOnce({ ...draft, id: requestId, name: "Fixture", collectionId, updatedAt });
+  const missing = await lookup();
+  expect(missing.status).toBe(404);
+  expect((await missing.json()).code).toBe("request-missing");
+  expect(await (await lookup()).json()).toMatchObject({ id: requestId, collectionId, revision: updatedAt.toISOString() });
+  expect(db.project.findUnique).toHaveBeenCalledWith({ where: projectScope, select: { id: true } });
+  expect(db.savedRequest.findUniqueOrThrow).toHaveBeenCalledWith({ where: { id: requestId, projectId, project: projectScope } });
 });
 
 test("duplicates inside a transaction and reconnects the same scoped collection", async () => {

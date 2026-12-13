@@ -6,7 +6,7 @@ This guide describes the current application after the frontend route cutover. F
 
 - `src/app/page.tsx` is the primary application at `/`. It runs the shared authenticated workspace bootstrap and renders `Workbench`.
 - `src/app/legacy/page.tsx` retains the prior Playground interface at `/legacy`. It is limited to development and uses the same authentication and workspace checks.
-- The former `/workbench` integration route and `/design-preview` prototype route have been removed.
+- `/design-preview` retains the original, development-only visual blueprint with mock interactions. The former `/workbench` integration route has been removed.
 - `src/app/layout.tsx` owns the document shell, fonts, global CSS and initial theme.
 - `src/app/api/**/route.ts` contains Next.js HTTP boundaries. Authentication, validation and authorization remain server-side.
 
@@ -36,7 +36,7 @@ tests/
 docs/                   Architecture, API, database and developer guides
 ```
 
-The legacy page reuses `features/playground`; it does not have a duplicate backend or engine. Some Playground UI modules also remain shared by the Workbench, so do not remove that directory wholesale. Historical preview captures and review notes remain under `docs/design-preview`.
+The legacy page reuses `features/playground`. Some Playground UI modules also remain shared by the Workbench. The preview uses shared presentation controls and retains its own Explorer and stylesheet from the pre-cutover checkpoint. Keep its isolated source during routine cleanup. [Design preview captures and review notes](design-preview/README.md)
 
 ## Authentication and workspace authorization
 
