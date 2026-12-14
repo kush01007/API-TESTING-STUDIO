@@ -30,12 +30,12 @@ export function WorkbenchRequestTools({ tab, view, workspaceId, environment, rea
     <div className="dp-tool-host dp-integrated-tool" hidden={view !== "tests"}>
       <PlaygroundTests buildRequest={build} bodyText={bodyText} requestKey={key} imported={tab.imported} auth={requestAuth(draft.auth)}
         registrationDefaults={!tab.imported && draft.method === "POST" && draft.url.trim().split(/[?#]/, 1)[0] === registrationUrl}
-        workspaceId={workspaceId} environment={environment} environmentReady={ready} readOnly={readOnly} onAccessError={onAccessError} />
+        workspaceId={workspaceId} projectId={tab.projectId} requestId={tab.savedId} environment={environment} environmentReady={ready} readOnly={readOnly} onAccessError={onAccessError} />
     </div>
     <div className="dp-tool-host dp-integrated-tool" hidden={view !== "regression"}>
       <PlaygroundRegression buildRequest={build} response={response} revision={revision}
         exampleLoaded={draft.method === "GET" && draft.url.trim() === REGRESSION_EXAMPLE_URL} onLoadExample={onLoadExample}
-        workspaceId={workspaceId} environment={environment} scopeKey={scopeKey} readOnly={readOnly || !ready} onAccessError={onAccessError} />
+        workspaceId={workspaceId} projectId={tab.projectId} requestId={tab.savedId} environment={environment} scopeKey={scopeKey} readOnly={readOnly || !ready} onAccessError={onAccessError} />
     </div>
   </>;
 }

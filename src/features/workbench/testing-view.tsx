@@ -5,8 +5,9 @@
 "use client";
 
 import { playgroundHeaders } from "@/features/playground/playground-request-client";
+import { beginExecution } from "@/features/playground/execution-client";
 import type { EnvironmentScope } from "@/features/workspace/environment-data";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ChevronRight, FlaskConical, Play, WandSparkles } from "lucide-react";
 import type { HttpRequest, JsonValue, RequestAuth } from "@/engine/types/request.types";
 import type { SuiteResult, TestResult } from "@/engine/types/result.types";
@@ -17,10 +18,15 @@ import { AuthTestsEditor, authTestRules, emptyAuthTests, type AuthTestsDraft } f
 import { CodeViewer } from "@/features/playground/workspace-code";
 import { Button, Dropdown, EmptyState, ExecutionBadge, ResultDetails, Tabs } from "@/features/playground/workspace-controls";
 import { AssertionEditor, AssertionResults, buildResponseAssertions, type AssertionDraft } from "@/features/playground/workspace-assertions";
+import { AutomationLibrary, type SavedItem } from "./automation-library";
+import { RequestJsonEditor } from "./request-code-editor";
+import { Dialog } from "./controls";
+import { parseJson } from "@/features/playground/workspace-code";
 
 type TestPreview = Omit<TestCase, "assertions"> & {
   assertions: ({ type: "status"; expected: number } | { type: Exclude<TestCase["assertions"][number]["type"], "status"> })[];
 };
+type SuiteDefinition = { requestId?: string | null; generation: PlaygroundTestConfig | null; cases: TestCase[]; generated: TestPreview[] };
 
 type FieldDraft = Omit<FieldSettings, "field" | "invalidStatus" | "min" | "max"> & {
   invalidStatus: string;
@@ -49,12 +55,14 @@ function detectFields(text: string): [string, JsonValue][] {
   }
 }
 
-async function postTests<T>(action: "generate" | "run" | "assert", body: unknown, workspaceId?: string, environment?: EnvironmentScope, onAccessError?: (status: number) => void): Promise<T> {
+async function postTests<T>(action: "generate" | "run" | "assert", body: unknown, workspaceId?: string, environment?: EnvironmentScope, onAccessError?: (status: number) => void,
+  execution?: ReturnType<typeof beginExecution>): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api/playground/tests/${action}`, {
       method: "POST",
-      headers: playgroundHeaders(workspaceId, environment),
+      headers: { ...playgroundHeaders(workspaceId, environment), ...execution?.headers },
+      signal: execution?.signal,
       body: JSON.stringify(body),
     });
   } catch {
@@ -67,6 +75,7 @@ async function postTests<T>(action: "generate" | "run" | "assert", body: unknown
 }
 
 function caseType(test: TestPreview): string {
+  if (test.id.startsWith("manual-")) return "Manual";
   if (test.id === "valid-request") return "Positive";
   if (/^At (?:minimum|maximum):/.test(test.name)) return "Boundary · valid";
   if (/^(?:Below minimum|Above maximum):/.test(test.name)) return "Boundary · invalid";
@@ -77,7 +86,7 @@ function formatBody(body: JsonValue | undefined): string {
   return body === undefined || body === "" ? "Empty body" : typeof body === "string" ? body : JSON.stringify(body, null, 2);
 }
 
-export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrationDefaults, imported, auth, workspaceId, readOnly = false, environment, environmentReady = true, onAccessError }: {
+export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrationDefaults, imported, auth, workspaceId, projectId, requestId, readOnly = false, environment, environmentReady = true, onAccessError }: {
   buildRequest: () => HttpRequest;
   bodyText: string;
   requestKey: string;
@@ -85,6 +94,7 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
   imported?: ImportedOperation;
   auth?: RequestAuth;
   workspaceId?: string;
+  projectId?: string; requestId?: string;
   readOnly?: boolean;
   environment?: EnvironmentScope;
   environmentReady?: boolean;
@@ -95,13 +105,23 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
   const [includeNegative, setIncludeNegative] = useState(true);
   const [inspector, setInspector] = useState<"details" | "assertions">("details");
   const inFlight = useRef(false);
+  const execution = useRef<ReturnType<typeof beginExecution>>(null);
+  useEffect(() => () => execution.current?.abort(), []);
   const generatedHeading = useRef<HTMLHeadingElement>(null);
   const inspectorPane = useRef<HTMLElement>(null);
   const [successStatusDraft, setSuccessStatus] = useState(imported ? String(imported.successStatus ?? "") : undefined);
   const [drafts, setDrafts] = useState(() => new Map<string, FieldDraft>(imported?.fields.map(({ field, min, max, ...rule }) => [field, {
     ...rule, min: String(min ?? ""), max: String(max ?? ""), invalidStatus: String(imported.invalidStatus ?? ""),
   }])));
-  const [generation, setGeneration] = useState<{ key: string; config: PlaygroundTestConfig; tests: TestPreview[] } | null>(null);
+  const [generation, setGeneration] = useState<{ key: string; config: PlaygroundTestConfig | null; tests: TestPreview[] } | null>(null);
+  const [saved, setSaved] = useState<SavedItem<SuiteDefinition> | null>(null);
+  const [usingSaved, setUsingSaved] = useState(false);
+  const [manual, setManual] = useState<TestCase[]>([]);
+  const [draftConfig, setDraftConfig] = useState<PlaygroundTestConfig | null | undefined>();
+  const [editDefinition, setEditDefinition] = useState<string>();
+  const [definitionError, setDefinitionError] = useState("");
+  const [runNotice, setRunNotice] = useState("");
+  const [evidenceKey, setEvidenceKey] = useState<string>();
   const [lastRun, setLastRun] = useState<SuiteResult | null>(null);
   const [caseResults, setCaseResults] = useState<TestResult[]>([]);
   const [pending, setPending] = useState<{ action: "generate" | "run" | "assert"; testId?: string } | null>(null);
@@ -132,7 +152,8 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
   const assertionKey = JSON.stringify([requestKey, responseDrafts]);
   const staleResponseRun = responseRun && responseRun.key !== assertionKey;
   const key = JSON.stringify([requestKey, successStatus, fieldSettings, authRules, applyToSample ? responseDrafts : null]);
-  const currentTests = generation?.key === key ? generation : null;
+  const currentTests = usingSaved && saved ? generation : generation?.key === key ? generation : null;
+  const staleEvidence = evidenceKey !== undefined && evidenceKey !== requestKey;
   const validStatus = (value: number) => Number.isInteger(value) && value >= 100 && value <= 599;
   const statusesMissing = !validStatus(Number(successStatus)) || fieldSettings.some((rule) => !validStatus(rule.invalidStatus));
   const resultById = new Map(caseResults.map((result) => [result.testId, result]));
@@ -151,6 +172,8 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
         sampleAssertions: applyToSample ? buildResponseAssertions(responseDrafts) : undefined };
       const { tests } = await postTests<{ tests: TestPreview[] }>("generate", config, workspaceId, environment, onAccessError);
       setGeneration({ key, config, tests });
+      setUsingSaved(false);
+      setDraftConfig(undefined);
       setCaseResults([]);
       setSelected(tests[0]?.id);
       setInspector("details");
@@ -172,23 +195,31 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
     inFlight.current = true;
     setPending({ action: "run", testId });
     setError(null);
+    setRunNotice("");
+    const tracked = beginExecution(workspaceId);
+    execution.current = tracked;
     try {
+      const configured = usingSaved && saved ? { saved: { id: saved.id, revision: saved.revision, projectId } } : { config: currentTests.config };
       if (testId === undefined) {
-        const suite = await postTests<SuiteResult>("run", { config: currentTests.config }, workspaceId, environment, onAccessError);
+        const suite = await postTests<SuiteResult & { runId?: string; historyError?: string }>("run", configured, workspaceId, environment, onAccessError, tracked);
         setLastRun(suite);
         setCaseResults(suite.results);
+        setRunNotice(suite.historyError ?? (suite.runId ? "Run saved to history." : ""));
       } else {
-        const { result } = await postTests<{ result: TestResult }>("run", { config: currentTests.config, testId }, workspaceId, environment, onAccessError);
+        const { result, runId, historyError } = await postTests<{ result: TestResult; runId?: string; historyError?: string }>("run", { ...configured, testId }, workspaceId, environment, onAccessError, tracked);
+        setRunNotice(historyError ?? (runId ? "Run saved to history." : ""));
         setCaseResults((previous) => [...previous.filter((item) => item.testId !== testId), result]);
         setLastRun({ results: [result], summary: {
           total: 1, passed: Number(result.status === "PASS"), failed: Number(result.status === "FAIL"),
           errors: Number(result.status === "ERROR"), durationMs: result.durationMs,
         } });
       }
+      setEvidenceKey(requestKey);
     } catch (error) {
-      setError({ key, message: error instanceof Error ? error.message : "Could not run the tests." });
+      setError({ key, message: tracked.signal.aborted ? "Execution cancelled." : error instanceof Error ? error.message : "Could not run the tests." });
     } finally {
       inFlight.current = false;
+      execution.current = null;
       setPending(null);
     }
   }
@@ -224,8 +255,58 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
     });
   }
   const inspected = generation?.tests.find((test) => test.id === selected) ?? generation?.tests[0];
+  function openSuite(item: SavedItem<SuiteDefinition>) {
+    const definition = item.definition;
+    const tests = [...definition.generated, ...definition.cases.map((entry) => ({ ...entry, assertions: [...entry.assertions] }))];
+    setSaved(item);
+    setUsingSaved(true);
+    setManual(definition.cases);
+    setDraftConfig(undefined);
+    setGeneration({ key, config: definition.generation, tests });
+    setSelected(tests[0]?.id);
+    setLastRun(null);
+    setCaseResults([]);
+    setRunNotice("");
+    setEvidenceKey(undefined);
+  }
+  const configuredGeneration = draftConfig === undefined ? currentTests?.config ?? null : draftConfig;
   return <div className="dp-tool-scroll"><div className="dp-tool-wrap">
     <div className="dp-pane-heading dp-tool-heading"><div><h2>Automated tests</h2><p>Generate up to {MAX_PLAYGROUND_TESTS} request cases and inspect real execution results.</p></div></div>
+    {workspaceId && projectId && <AutomationLibrary label="test suite" endpoint="automation/suites" workspaceId={workspaceId} projectId={projectId}
+      readOnly={readOnly} blocked={pending !== null} selected={saved} saveReason={!configuredGeneration && !manual.length ? "Generate tests or configure manual cases before saving." : undefined}
+      definition={() => ({ requestId: saved?.definition.requestId ?? requestId, generation: configuredGeneration, cases: manual, environmentId: environment?.environmentId })}
+      onOpen={openSuite} onSaved={(item, mode) => { if (mode === "save") openSuite(item); else setSaved(item); }}
+      onClear={() => { setSaved(null); setUsingSaved(false); setGeneration(null); setCaseResults([]); setLastRun(null); }} />}
+    {workspaceId && projectId && !readOnly && <div className="dp-pane-toolbar"><Button disabled={pending !== null} onClick={() => {
+      setDefinitionError("");
+      setEditDefinition(JSON.stringify({ generation: configuredGeneration, cases: manual }, null, 2));
+    }}>Edit suite definition</Button>
+      {usingSaved && <span>Runs use the saved suite. Generate to replace its generated cases with rules from the active request.</span>}
+      {!usingSaved && manual.length > 0 && <span>{manual.length} manual cases. Save the suite to run them.</span>}
+    </div>}
+    {editDefinition !== undefined && <Dialog title="Edit suite definition" description="Edit generation rules and manual cases. Each manual case needs a name, request and assertions. Save the suite to apply the edits." close={() => setEditDefinition(undefined)} restoreFocus>
+      <RequestJsonEditor className="min-h-48 max-h-72 overflow-auto" value={editDefinition} onChange={setEditDefinition} label="Suite definition JSON" />
+      {definitionError && <p className="text-negative" role="alert">{definitionError}</p>}
+      <div className="dp-dialog-actions">
+        <Button onClick={() => {
+          try {
+            const existing = parseJson(editDefinition) as unknown as { generation?: unknown; cases?: unknown[] };
+            if (!Array.isArray(existing.cases)) throw new Error("Use a cases array.");
+            const entry = { name: `Manual case ${existing.cases.length + 1}`, request: buildRequest(), assertions: [{ type: "status", expected: 200 }] };
+            setEditDefinition(JSON.stringify({ ...existing, cases: [...existing.cases, entry] }, null, 2));
+          } catch (error) { setDefinitionError(error instanceof Error ? error.message : "Could not add a manual case."); }
+        }}>Add case from request</Button>
+        <Button onClick={() => setEditDefinition(undefined)}>Cancel</Button>
+        <Button variant="primary" onClick={() => {
+          try {
+            const edit = parseJson(editDefinition) as unknown as { generation?: PlaygroundTestConfig | null; cases?: TestCase[] };
+            if (!Array.isArray(edit.cases)) throw new Error("Use a cases array.");
+            setDraftConfig(edit.generation ?? null); setManual(edit.cases); setUsingSaved(false); setGeneration(null); setCaseResults([]);
+            setLastRun(null); setEditDefinition(undefined);
+          } catch (error) { setDefinitionError(error instanceof Error ? error.message : "Invalid JSON."); }
+        }}>Apply edits</Button>
+      </div>
+    </Dialog>}
     <div className="dp-workgrid dp-test-grid">
       <section className="dp-workpane" aria-label="Test generation and cases">
         <div className="dp-pane-heading"><div><h2 id={`${id}-rules`}><WandSparkles size={15} /> Generation rules</h2><p>Define inputs independently of response assertions.</p></div></div>
@@ -270,6 +351,9 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
     <div className="mt-3 flex flex-wrap items-center gap-2">
       <Button variant="primary" disabled={pending !== null || statusesMissing || !environmentReady} onClick={generate}><FlaskConical size={15} aria-hidden="true" />{pending?.action === "generate" ? "Generating…" : "Generate Tests"}</Button>
       <Button disabled={!currentTests || pending !== null || readOnly || !environmentReady} onClick={() => run()}><Play size={14} aria-hidden="true" />{pending?.action === "run" && pending.testId === undefined ? "Running suite…" : "Run All Tests"}</Button>
+      {pending?.action === "run" && <Button onClick={() => void execution.current?.cancel()}>Cancel tests</Button>}
+      {runNotice && <span role="status">{runNotice}</span>}
+      {staleEvidence && caseResults.length > 0 && <span role="status" className="text-warning">Evidence from an earlier request or environment.</span>}
       {readOnly && <span className="text-secondary">An editor role is required to run tests.</span>}
       {generation && !currentTests && <span role="status" className="text-warning">Outdated tests. Generate fresh cases to run them.</span>}
     </div>
@@ -279,14 +363,14 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
     </EmptyState>}
 
 
-        <div className="dp-pane-toolbar"><h3 ref={generatedHeading} tabIndex={-1}><FlaskConical size={15} /> Test cases <span className="dp-count">{generation?.tests.length ?? 0}</span></h3>
-          <Button disabled title="Saved suites are planned in Testing Persistence.">Save suite</Button></div>
-        {lastRun && <p className="dp-result-notice" role="status">{!currentTests ? "Outdated · " : ""}Last execution · Total {lastRun.summary.total} · {lastRun.summary.passed} passed · {lastRun.summary.failed} failed · {lastRun.summary.errors} errors · {lastRun.summary.durationMs.toFixed(1)} ms</p>}
+        <div className="dp-pane-toolbar"><h3 ref={generatedHeading} tabIndex={-1}><FlaskConical size={15} /> Test cases <span className="dp-count">{generation?.tests.length ?? 0}</span></h3></div>
+        {lastRun && <p className="dp-result-notice" role="status">{!currentTests || staleEvidence ? "Outdated · " : ""}Last execution · Total {lastRun.summary.total} · {lastRun.summary.passed} passed · {lastRun.summary.failed} failed · {lastRun.summary.errors} errors
+          {Boolean(lastRun.summary.cancelled) && ` · ${lastRun.summary.cancelled} cancelled`}{Boolean(lastRun.summary.skipped) && ` · ${lastRun.summary.skipped} skipped`} · {lastRun.summary.durationMs.toFixed(1)} ms</p>}
         {generation && <div className="dp-table-wrap"><table className="dp-table"><thead><tr><th>Case</th><th>Type</th><th>Expected</th><th>Actual</th><th>Result</th><th>Actions</th></tr></thead><tbody>
           {generation.tests.map((test) => { const result = resultById.get(test.id); const expected = test.assertions.find((assertion) => assertion.type === "status")?.expected;
             return <tr key={test.id} data-selected={inspected?.id === test.id}><td><button className="dp-text-button" type="button" aria-pressed={inspected?.id === test.id} onClick={() => inspectCase(test.id)}>{test.name}</button></td>
               <td>{caseType(test)}</td><td><code>{expected ?? "—"}</code></td><td><code>{result?.response?.statusCode ?? "—"}</code></td>
-              <td>{result ? <><ExecutionBadge status={result.status} />{!currentTests && <small className="block text-warning">Outdated</small>}</> : currentTests ? "Ready" : "Outdated"}</td><td><div className="dp-actions"><Button variant="quiet" onClick={() => inspectCase(test.id)}>Inspect</Button><Button variant="quiet" disabled={!currentTests || pending !== null || readOnly || !environmentReady} onClick={() => run(test.id)}>Run test</Button></div></td></tr>;
+              <td>{result ? <><ExecutionBadge status={result.status} />{(!currentTests || staleEvidence) && <small className="block text-warning">Outdated</small>}</> : currentTests ? "Ready" : "Outdated"}</td><td><div className="dp-actions"><Button variant="quiet" onClick={() => inspectCase(test.id)}>Inspect</Button><Button variant="quiet" disabled={!currentTests || pending !== null || readOnly || !environmentReady} onClick={() => run(test.id)}>Run test</Button></div></td></tr>;
           })}
         </tbody></table></div>}
         </div>

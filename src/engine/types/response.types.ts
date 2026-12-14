@@ -11,12 +11,13 @@ export interface HttpResponse {
   body: JsonValue;
   bodyFormat?: "json" | "text";
   durationMs: number;
+  captureReceipt?: string;
 }
 
 export type RequestExecutionResult =
   | HttpResponse
   | {
-      kind: "timeout" | "network-error" | "invalid-request";
+      kind: "timeout" | "network-error" | "invalid-request" | "cancelled";
       message: string;
       durationMs: number;
     };

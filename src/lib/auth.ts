@@ -35,13 +35,19 @@ export async function currentUser(): Promise<AccountSession | null> {
   return { ...identity, emailVerified: Boolean(emailVerifiedAt) };
 }
 
-export async function newSession(tx: Prisma.TransactionClient, userId: string, previousToken?: string) {
+export async function newSession(tx: Prisma.TransactionClient, userId: string, previousToken?: string, userAgent?: string | null) {
   const token = newOpaqueToken();
   const oldHash = hashOpaqueToken(previousToken);
   if (oldHash) await tx.session.deleteMany({ where: { tokenHash: oldHash } });
   const expiresAt = new Date(Date.now() + SESSION_SECONDS * 1000);
+  // Store recognized labels rather than arbitrary user-agent text.
+  const browser = userAgent && [/\bEdg(?:A|iOS)?\//, /\b(?:Firefox|FxiOS)\//, /\b(?:Chrome|CriOS)\//, /\bSafari\//]
+    .find((pattern) => pattern.test(userAgent))?.exec(userAgent)?.[0].slice(0, -1);
+  const platform = userAgent?.match(/Windows NT|Android|iPhone|iPad|Macintosh|Linux/)?.[0];
+  const signInClient = [browser?.replace(/^Edg(?:A|iOS)?$/, "Edge").replace(/^FxiOS$/, "Firefox").replace(/^CriOS$/, "Chrome"), platform].filter(Boolean).join(" · ");
   await tx.session.create({
-    data: { userId, tokenHash: createHash("sha256").update(token).digest("hex"), expiresAt }, select: { id: true },
+    data: { userId, tokenHash: createHash("sha256").update(token).digest("hex"), expiresAt,
+      ...(signInClient && { userAgent: signInClient }) }, select: { id: true },
   });
   return { token, expiresAt };
 }

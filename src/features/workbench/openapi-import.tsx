@@ -16,36 +16,11 @@ import { tags } from "@lezer/highlight";
 import { professionalEditorExtensions, RequestJsonEditor } from "./request-code-editor";
 import { Annotation, Transaction } from "@codemirror/state";
 import { yaml } from "@codemirror/lang-yaml";
-import { Blank } from "./controls";
+import { Blank, Dialog } from "./controls";
 import { Button, Dropdown, LoadingState, MethodTag, Notice } from "@/features/playground/workspace-controls";
+import { teamRequest } from "@/features/workspace/team-client";
 
-export function importedRequestValues(operation: ImportedOperation, server: string) {
-  let path = operation.path;
-  const queries: { key: string; value: string }[] = [];
-  const headers: { key: string; value: string }[] = [];
-  for (const parameter of operation.parameters) {
-    if (parameter.value === undefined) continue;
-    if (parameter.location === "path") path = path.replaceAll(`{${parameter.name}}`, encodeURIComponent(parameter.value));
-    if (parameter.location === "query") queries.push({ key: parameter.name, value: parameter.value });
-    if (parameter.location === "header") headers.push({ key: parameter.name, value: parameter.value });
-  }
-
-  let url = server.replace(/\/$/, "") + path;
-  try {
-    const base = new URL(server);
-    if (base.protocol === "http:" || base.protocol === "https:") {
-      base.pathname = base.pathname.replace(/\/$/, "") + path;
-      url = base.href;
-    }
-  } catch {
-    // Keep relative or incomplete server URLs editable instead of choosing an undocumented origin.
-  }
-  const body = operation.method === "GET" || operation.method === "HEAD" ? undefined : operation.body;
-  if (body !== undefined && !headers.some((header) => header.key.toLowerCase() === "content-type")) {
-    headers.push({ key: "Content-Type", value: "application/json" });
-  }
-  return { url, queries, headers, bodyText: body === undefined ? "" : JSON.stringify(body, null, 2) };
-}
+export { importedRequestValues } from "@/lib/imports/imported-request-values";
 
 const externalYamlChange = Annotation.define<boolean>();
 const yamlHighlight = syntaxHighlighting(HighlightStyle.define([
@@ -84,11 +59,11 @@ function YamlEditor({ value, change }: { value: string; change: (value: string) 
   return <div className="dp-yaml-editor" ref={host} />;
 }
 
-export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessError, projectName }: {
+export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessError, projectName, workspaceId, projectId, folders = [], onImported }: {
   onApply: (operation: ImportedOperation, server: string) => boolean;
   readOnly?: boolean; onAccessError?: (status: number) => void;
   onReview: (section: "request" | "tests") => void;
-  projectName?: string;
+  projectName?: string; workspaceId?: string; projectId?: string; folders?: { id: string; name: string }[]; onImported?: () => void;
 }) {
   const [spec, setSpec] = useState("");
   const [format, setFormat] = useState<"json" | "yaml">("json");
@@ -96,7 +71,13 @@ export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessErr
   const [operations, setOperations] = useState<ImportedOperation[]>([]);
   const [fileName, setFileName] = useState("");
   const [index, setIndex] = useState(0);
-  const [serverIndex, setServerIndex] = useState(0);
+  const [servers, setServers] = useState<Record<number, number>>({});
+  const [destination, setDestination] = useState("");
+  const [review, setReview] = useState(false);
+  const [importedCount, setImportedCount] = useState(0);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
+  const importLock = useRef(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [applied, setApplied] = useState(false);
@@ -106,6 +87,7 @@ export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessErr
   useEffect(() => () => activeUpload.current?.abort(), []);
   const dragDepth = useRef(0);
   const operation = operations[index];
+  const serverIndex = servers[index] ?? 0;
   const server = operation?.servers[serverIndex] ?? "";
 
   function resetMapping() {
@@ -113,7 +95,8 @@ export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessErr
     setSelection(new Set());
     setApplied(false);
     setIndex(0);
-    setServerIndex(0);
+    setServers({});
+    setImportedCount(0);
     setError("");
   }
 
@@ -164,6 +147,7 @@ export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessErr
   }
 
   async function upload(files: FileList) {
+    if (importLock.current) return;
     if (!files.length) return;
     cancelAnalysis();
     resetMapping();
@@ -190,6 +174,23 @@ export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessErr
       if (activeUpload.current === controller) { activeUpload.current = null; setLoading(false); }
     }
   }
+  async function importSelected() {
+    if (importLock.current || readOnly || !projectId || !workspaceId || !selection.size) return;
+    importLock.current = true;
+    setImporting(true);
+    setImportError("");
+    try {
+      const { requests } = await teamRequest<{ requests: { id: string }[] }>("import-openapi", "POST", {
+        source: spec, format, projectId, collectionId: destination || null,
+        selected: [...selection].sort((a, b) => a - b).map((index) => ({ index, serverIndex: servers[index] ?? 0 })),
+      }, undefined, workspaceId);
+      setImportedCount(requests.length);
+      setSelection(new Set());
+      onImported?.();
+      setReview(false);
+    } catch (error) { setImportError(error instanceof Error ? error.message : "The import could not be saved."); }
+    finally { importLock.current = false; setImporting(false); }
+  }
   return <div className="dp-page dp-workpage">
     <div className="dp-page-heading"><div className="dp-page-title"><span className="dp-page-icon"><FileUp size={20} /></span><div><h1 id="openapi-heading">OpenAPI Import</h1><p>Inspect a specification and prepare requests for review.</p></div></div></div>
     <div className="dp-workgrid dp-equal-grid dp-import-grid">
@@ -212,9 +213,9 @@ export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessErr
       <section className="dp-workpane" aria-label="Detected API operations"><div className="dp-pane-heading"><div><h2>Detected operations</h2><p>{operations.length ? `${selection.size} of ${operations.length} selected` : "Validate a specification to populate this panel."}</p></div>
         {!!operations.length && <Button onClick={() => setSelection(selection.size === operations.length ? new Set() : new Set(operations.map((_,i) => i)))}>{selection.size === operations.length ? "Clear selection" : "Select all"}</Button>}</div>
         <div className="dp-pane-body">{operations.length ? <div className="dp-table-wrap"><table className="dp-table dp-import-table"><thead><tr><th aria-label="Select operation" /><th>Method</th><th>Operation</th></tr></thead><tbody>
-          {operations.map((item,i) => <tr key={i} data-selected={index === i}><td><input type="checkbox" aria-label={`Select ${item.method} ${item.path}`} checked={selection.has(i)} onChange={(event) => {const next=new Set(selection);if(event.target.checked)next.add(i);else next.delete(i);setSelection(next);setIndex(i);setServerIndex(0);setApplied(false);}} /></td><td><MethodTag method={item.method} /></td><td><button type="button" className="dp-text-button" onClick={() => {setIndex(i);setServerIndex(0);setApplied(false);}}><strong>{item.description || item.path}</strong><small>{item.path}</small></button></td></tr>)}
+          {operations.map((item,i) => <tr key={i} data-selected={index === i}><td><input type="checkbox" aria-label={`Select ${item.method} ${item.path}`} checked={selection.has(i)} onChange={(event) => {const next=new Set(selection);if(event.target.checked)next.add(i);else next.delete(i);setSelection(next);setIndex(i);setApplied(false);}} /></td><td><MethodTag method={item.method} /></td><td><button type="button" className="dp-text-button" onClick={() => {setIndex(i);setApplied(false);}}><strong>{item.description || item.path}</strong><small>{item.path}</small></button></td></tr>)}
         </tbody></table></div> : <Blank title="No specification inspected">Review the specification and validate it to detect HTTP operations.</Blank>}
-        {operation && <><div className="dp-tool-section"><h3>Endpoint mapping</h3><p className="dp-help-line"><MethodTag method={operation.method} /> <code className="wrap-anywhere">{operation.path}</code></p>{operation.servers.length > 0 && <Dropdown label="Server URL" value={String(serverIndex)} options={operation.servers.map((label,i) => ({value:String(i),label}))} onChange={(value) => {setServerIndex(Number(value));setApplied(false);}} />}
+        {operation && <><div className="dp-tool-section"><h3>Endpoint mapping</h3><p className="dp-help-line"><MethodTag method={operation.method} /> <code className="wrap-anywhere">{operation.path}</code></p>{operation.servers.length > 0 && <Dropdown label="Server URL" value={String(serverIndex)} options={operation.servers.map((label,i) => ({value:String(i),label}))} onChange={(value) => {setServers((current) => ({ ...current, [index]: Number(value) }));setApplied(false);}} />}
           <p>Documented responses: <code>{operation.responseStatuses.join(", ") || "none"}</code>. Review expected statuses in Tests.</p>
           {operation.bodySource && <p>Body source: {operation.bodySource}</p>}{!server && <p>Set a local sandbox URL after applying the operation.</p>}
           {server && server !== SANDBOX_ORIGIN && !server.startsWith(SANDBOX_ORIGIN+"/") && <p className="text-warning">Execution is limited to {SANDBOX_ORIGIN}. Review the imported server.</p>}
@@ -224,11 +225,23 @@ export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessErr
           {readOnly && <p className="dp-help-line">An editor role is required to open this endpoint as a draft.</p>}
           {applied && <p className="text-positive" role="status">Applied {operation.method} {operation.path}. <Button variant="quiet" onClick={() => onReview("request")}>Review request</Button><Button variant="quiet" onClick={() => onReview("tests")}>Review test rules</Button></p>}
         </>}
-        <div className="dp-tool-section"><h3>Import destination</h3><div className="dp-config-grid"><div className="dp-field">Project<Dropdown label="Destination project" value="current" options={[{ value: "current", label: projectName ?? "Current project" }]} disabled onChange={() => {}} /></div><div className="dp-field">Folder<Dropdown label="Destination folder" value="save" options={[{ value: "save", label: "Choose when saving the request" }]} disabled onChange={() => {}} /></div></div><p className="dp-help-line">Use endpoint opens an in-memory draft. Choose its destination with Save.</p></div>
-        <Button disabled title="Bulk persisted import is planned in Advanced Import."><Plus size={14} />Review import ({selection.size})</Button><p className="dp-help-line">Checkboxes are for planned bulk import. Use endpoint opens the operation shown above, independently of checkbox selection.</p>
+        <div className="dp-tool-section"><h3>Import destination</h3><div className="dp-config-grid">
+          <p className="dp-field">Project <strong>{projectName ?? "Current project"}</strong></p>
+          <div className="dp-field">Folder<Dropdown label="Destination folder" value={destination} options={[{ value: "", label: "Project root" },
+            ...folders.map(({ id, name }) => ({ value: id, label: name }))]} disabled={readOnly || importing} onChange={setDestination} /></div>
+        </div><p className="dp-help-line">Matching names receive a numbered suffix. Use endpoint opens an individual draft.</p></div>
+        <Button disabled={readOnly || loading || importing || !selection.size || !projectId} onClick={() => { setImportError(""); setReview(true); }}><Plus size={14} />Review import ({selection.size})</Button>
+        {importedCount > 0 && <p className="text-positive" role="status">Saved {importedCount} {importedCount === 1 ? "request" : "requests"}.</p>}
         </div>
       </section>
     </div>
+    {review && <Dialog title="Import selected operations" description={`Save ${selection.size} requests to ${folders.find(({ id }) => id === destination)?.name ?? "the project root"}. Matching names receive a numbered suffix.`}
+      close={() => setReview(false)} locked={importing} restoreFocus>
+      <ul className="max-h-48 overflow-auto font-mono">{[...selection].map((id) => <li key={id}>{operations[id].method} {operations[id].path}</li>)}</ul>
+      {importError && <Notice tone="error">{importError}</Notice>}
+      <div className="dp-dialog-actions"><Button disabled={importing} onClick={() => setReview(false)}>Cancel</Button>
+        <Button variant="primary" disabled={importing || readOnly} onClick={() => void importSelected()}>{importing ? "Importing…" : "Import requests"}</Button></div>
+    </Dialog>}
   </div>;
 }
 

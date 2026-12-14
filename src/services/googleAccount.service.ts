@@ -8,7 +8,7 @@ import { lockAccount } from "@/lib/security/accountLock";
 import { verifyPassword } from "@/lib/security/password";
 import { provisionPersonalWorkspace } from "./workspace-access";
 
-export async function loginWithGoogle(identity: GoogleIdentity, previousToken?: string) {
+export async function loginWithGoogle(identity: GoogleIdentity, previousToken?: string, userAgent?: string | null) {
   const db = workspaceDb();
   try {
     return await db.$transaction(async (tx) => {
@@ -31,7 +31,7 @@ export async function loginWithGoogle(identity: GoogleIdentity, previousToken?: 
             select: { ...accountIdentity, emailVerifiedAt: true } });
         }
       }
-      return newSession(tx, user.id, previousToken);
+      return newSession(tx, user.id, previousToken, userAgent);
     });
   } catch (error) {
     // A concurrent registration or link may win the database's unique email/subject constraints.

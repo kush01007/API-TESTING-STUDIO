@@ -234,8 +234,8 @@ export function StatusBadge({ children, tone = "neutral" }: { children: ReactNod
   return <span className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 font-mono text-xs font-semibold ${tones[tone]}`}>{children}</span>;
 }
 
-export function ExecutionBadge({ status }: { status: "PASS" | "FAIL" | "ERROR" | "SKIPPED" }) {
-  return <StatusBadge tone={{ PASS: "positive", FAIL: "negative", ERROR: "warning", SKIPPED: "neutral" }[status] as keyof typeof tones}>{status}</StatusBadge>;
+export function ExecutionBadge({ status }: { status: "PASS" | "FAIL" | "ERROR" | "SKIPPED" | "CANCELLED" }) {
+  return <StatusBadge tone={{ PASS: "positive", FAIL: "negative", ERROR: "warning", SKIPPED: "neutral", CANCELLED: "neutral" }[status] as keyof typeof tones}>{status}</StatusBadge>;
 }
 
 export function EmptyState({ children, title, icon, action, compact }: {

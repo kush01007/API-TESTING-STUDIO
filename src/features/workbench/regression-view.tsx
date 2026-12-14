@@ -15,6 +15,11 @@ import { executePlaygroundRequest } from "@/features/playground/playground-reque
 import type { EnvironmentScope } from "@/features/workspace/environment-data";
 import { CodeViewer } from "@/features/playground/workspace-code";
 import { Button, ConfirmButton, EmptyState, LoadingState, ResultDetails, StatusBadge } from "@/features/playground/workspace-controls";
+import { AutomationLibrary, type SavedItem } from "./automation-library";
+import type { RegressionOptions } from "@/engine/regression/resultComparator";
+import { playgroundHeaders } from "@/features/playground/playground-request-client";
+
+type SavedBaseline = { response: HttpResponse; options: RegressionOptions };
 
 export const REGRESSION_EXAMPLE_URL = `${SANDBOX_ORIGIN}/api/regression/product`;
 
@@ -42,13 +47,14 @@ function ResponseSnapshot({ title, response }: { title: string; response?: HttpR
   </section>;
 }
 
-export function PlaygroundRegression({ response, revision, exampleLoaded, buildRequest, onLoadExample, workspaceId, readOnly = false, environment, scopeKey, onAccessError }: {
+export function PlaygroundRegression({ response, revision, exampleLoaded, buildRequest, onLoadExample, workspaceId, projectId, requestId, readOnly = false, environment, scopeKey, onAccessError }: {
   response?: HttpResponse;
   revision: object;
   exampleLoaded: boolean;
   buildRequest: () => HttpRequest;
   onLoadExample: () => boolean;
   workspaceId?: string;
+  projectId?: string; requestId?: string;
   readOnly?: boolean;
   environment?: EnvironmentScope;
   scopeKey?: string;
@@ -57,7 +63,8 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
   const id = useId();
   const [filter, setFilter] = useState("all");
   const inFlight = useRef(false);
-  const [baseline, setBaseline] = useState<{ fingerprint: string; response: HttpResponse; scopeKey?: string } | null>(null);
+  const [baseline, setBaseline] = useState<{ fingerprint: string; response: HttpResponse; scopeKey?: string; receipt?: string } | null>(null);
+  const [saved, setSaved] = useState<SavedItem<SavedBaseline> | null>(null);
   const [comparison, setComparison] = useState<{ revision: object; response: HttpResponse; result: RegressionResult } | null>(null);
   const [ignored, setIgnored] = useState("");
   const [compareValues, setCompareValues] = useState(true);
@@ -69,9 +76,11 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
   const [version, setVersion] = useState<"baseline" | "modified" | null>(null);
   const shown = comparison;
   const stale = comparison && comparison.revision !== revision;
-  const differentEnvironment = Boolean(baseline && baseline.scopeKey !== scopeKey);
+  const differentEnvironment = Boolean(baseline?.fingerprint && baseline.scopeKey !== scopeKey);
   const visibleDifferences = shown?.result.differences.filter((difference) => filter === "all" || difference.severity === filter) ?? [];
   const validTolerances = [toleranceMs, tolerancePercent].every((value) => value.trim() !== "" && Number.isFinite(Number(value)) && Number(value) >= 0);
+  const options = { ignoredPaths: ignored.split(/\r?\n/).map((path) => path.trim()).filter(Boolean), compareValues,
+    toleranceMs: Number(toleranceMs), tolerancePercent: Number(tolerancePercent) };
 
   function clearResults() { setComparison(null); setError(""); setNotice(""); }
 
@@ -84,7 +93,8 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
       validateRegressionSnapshot(response);
       const identity = await fingerprint(buildRequest(), scopeKey);
       clearResults();
-      setBaseline({ fingerprint: identity, response, scopeKey });
+      const { captureReceipt, ...snapshot } = response;
+      setBaseline({ fingerprint: identity, response: snapshot, scopeKey, receipt: captureReceipt });
       setNotice(baseline ? "Trusted baseline replaced." : "Trusted baseline captured.");
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not save the baseline.");
@@ -101,9 +111,18 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
     setBusy("compare");
     try {
       const request = buildRequest();
-      const options = { ignoredPaths: ignored.split(/\r?\n/).map((path) => path.trim()).filter(Boolean), compareValues, toleranceMs: Number(toleranceMs), tolerancePercent: Number(tolerancePercent) };
       // Validate the paths and limits before issuing a potentially state-changing request.
       detectRegression(baseline.response, baseline.response, options);
+      if (saved && !baseline.fingerprint) {
+        const reply = await fetch("/api/playground/regression", { method: "POST", headers: playgroundHeaders(workspaceId, environment),
+          body: JSON.stringify({ id: saved.id, projectId, revision: saved.revision, request, options }) });
+        if (reply.status === 401 || reply.status === 403) onAccessError?.(reply.status);
+        const data = await reply.json();
+        if (!reply.ok) throw new Error(data.message ?? "Could not compare the responses.");
+        setComparison({ revision, response: data.response, result: data.result });
+        setNotice(data.historyError ?? "Comparison saved to history.");
+        return;
+      }
       if (await fingerprint(request, scopeKey) !== baseline.fingerprint) {
         throw new Error("The request or environment differs from the baseline. Restore the original configuration or capture a new baseline.");
       }
@@ -140,7 +159,21 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
   }
 
   return <div className="dp-tool-scroll"><div className="dp-tool-wrap">
-    <div className="dp-pane-heading dp-tool-heading"><div><h2 id={id}><GitCompareArrows size={15} /> Regression comparison</h2><p>Compare a fresh response with a trusted baseline kept in this session.</p></div><Button disabled title="Persistent baselines are planned in Testing Persistence.">Save baseline</Button></div>
+    <div className="dp-pane-heading dp-tool-heading"><div><h2 id={id}><GitCompareArrows size={15} /> Regression comparison</h2><p>Compare a fresh response with a trusted baseline.</p></div></div>
+    {workspaceId && projectId && requestId && <AutomationLibrary label="baseline" endpoint="baselines" workspaceId={workspaceId} projectId={projectId} requestId={requestId}
+      selected={saved} canDuplicate={false} readOnly={readOnly} blocked={busy !== null}
+      saveReason={!validTolerances || !baseline ? "Capture a response and set valid tolerances before saving." : baseline.fingerprint && !baseline.receipt ? "Send the request again and capture fresh evidence to save it." : undefined}
+      definition={() => ({ options, ...(baseline?.receipt && { snapshot: baseline.response, receipt: baseline.receipt }) })}
+      onOpen={(item) => {
+        clearResults(); setSaved(item); setBaseline({ fingerprint: "", response: item.definition.response });
+        setIgnored(item.definition.options?.ignoredPaths?.join("\n") ?? "");
+        setCompareValues(item.definition.options?.compareValues ?? true);
+        setToleranceMs(String(item.definition.options?.toleranceMs ?? 100)); setTolerancePercent(String(item.definition.options?.tolerancePercent ?? 20));
+      }} onSaved={(item, mode) => {
+        setSaved(item);
+        if (mode === "save") { clearResults(); setBaseline({ fingerprint: "", response: item.definition.response }); }
+      }} onClear={() => { clearResults(); setSaved(null); setBaseline(null); }} />}
+    {!requestId && <p className="dp-help-line">Save this request to keep baselines and comparisons across sessions.</p>}
     <fieldset disabled={busy !== null} className="mt-3 min-w-0 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <Button disabled={!response} onClick={capture}><ScanLine size={15} aria-hidden="true" />{baseline ? "Replace baseline" : "Capture baseline"}</Button>

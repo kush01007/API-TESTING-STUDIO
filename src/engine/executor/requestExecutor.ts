@@ -23,8 +23,10 @@ function parseResponseBody(text: string, contentType: string | null): Pick<HttpR
   return { body: text, bodyFormat: "text" };
 }
 
-export async function executeRequest(request: HttpRequest): Promise<RequestExecutionResult> {
+export async function executeRequest(request: HttpRequest, cancellation?: AbortSignal): Promise<RequestExecutionResult> {
   const startTime = performance.now();
+  const cancelled = (): RequestExecutionResult => ({ kind: "cancelled", message: "Execution cancelled.", durationMs: performance.now() - startTime });
+  if (cancellation?.aborted) return cancelled();
   const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
@@ -57,12 +59,14 @@ export async function executeRequest(request: HttpRequest): Promise<RequestExecu
     };
   }
 
-  const signal = AbortSignal.timeout(timeoutMs);
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = cancellation ? AbortSignal.any([cancellation, timeout]) : timeout;
   try {
     // Capture the target's redirect response without following it.
     const response = await fetch(outboundRequest, { signal, redirect: "manual" });
     // Reading the body here keeps the download inside the timeout.
     const text = await response.text();
+    if (cancellation?.aborted) return cancelled();
     const body = parseResponseBody(text, response.headers.get("content-type"));
 
     return {
@@ -75,7 +79,8 @@ export async function executeRequest(request: HttpRequest): Promise<RequestExecu
   } catch {
     const durationMs = performance.now() - startTime;
 
-    if (signal.aborted) {
+    if (cancellation?.aborted) return cancelled();
+    if (timeout.aborted) {
       return { kind: "timeout", message: `Request timed out after ${timeoutMs} ms.`, durationMs };
     }
 

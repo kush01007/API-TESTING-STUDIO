@@ -15,10 +15,10 @@ import { RequestPanels, type EditorIssue, type PanelLayout } from "./request-pan
 import type { UtilityTab } from "./request-utility";
 import { currentSaveFailure, isDirty, type RequestSection, type RequestTab, type ResponseSection } from "./request-tabs";
 
-export function RequestEditor({ tab, issue: editorIssue, update, naming, rename, save, saveAll, saveAllReason, send, busy, saving, readOnly, writeInProgress, canEdit, environments,
+export function RequestEditor({ tab, issue: editorIssue, update, naming, rename, save, saveAll, saveAllReason, send, cancel, busy, saving, readOnly, writeInProgress, canEdit, environments,
   stale, split, setSplit, layout, setLayout, view, navigate, addToChain, selectRequest, selectResponse, setResponsePretty, setUtility }: {
   tab: RequestTab; issue?: EditorIssue; update: (patch: Partial<RequestDraft>) => void; naming: NameEditor | null;
-  rename: () => void; save: (copy?: boolean) => void; saveAll: () => void; saveAllReason?: string; send: () => void;
+  rename: () => void; save: (copy?: boolean) => void; saveAll: () => void; saveAllReason?: string; send: () => void; cancel: () => void;
   busy: boolean; saving: boolean; readOnly: boolean; writeInProgress: boolean; canEdit: boolean;
   environments: ReturnType<typeof useProjectEnvironments>; stale: boolean; split: number; setSplit: (value: number) => void;
   selectRequest: (section: RequestSection) => void; selectResponse: (section: ResponseSection) => void;
@@ -95,7 +95,7 @@ export function RequestEditor({ tab, issue: editorIssue, update, naming, rename,
         <ActionButton id="dp-send" type="submit" variant="primary" reason={sendReason} className="dp-send" title="Send request · Ctrl Enter">
           {busy ? <LoaderCircle size={14} className="dp-spinner" /> : <Send size={14} />}{busy ? "Sending…" : "Send"}
         </ActionButton>
-        {busy && <Button disabled title="Request cancellation is not available yet.">Cancel</Button>}
+        {busy && <Button onClick={cancel}>Cancel</Button>}
       </form>
       {!issue && <EnvironmentUrlPreview template={draft.url} catalog={environments} />}
       {issue && (!issue.field || issue.field === "url" || issue.field === "timeout") && <p id={issue.field === "url" ? "dp-url-error" : undefined} className="dp-field-error" role="alert">{issue.message}</p>}

@@ -15,14 +15,16 @@ export function playgroundHeaders(workspaceId?: string, environment?: Environmen
   }) };
 }
 
-export async function executePlaygroundRequest(config: HttpRequest, workspaceId?: string, environment?: EnvironmentScope) {
+export async function executePlaygroundRequest(config: HttpRequest, workspaceId?: string, environment?: EnvironmentScope,
+  tracking?: { headers: Record<string, string>; signal: AbortSignal }) {
   const response = await fetch("/api/playground/request", {
     method: "POST",
-    headers: playgroundHeaders(workspaceId, environment),
+    headers: { ...playgroundHeaders(workspaceId, environment), ...tracking?.headers },
+    signal: tracking?.signal,
     body: JSON.stringify(config),
   });
   const result = await response.json() as RequestExecutionResult;
-  if (!result || !["response", "invalid-request", "network-error", "timeout"].includes(result.kind)) {
+  if (!result || !["response", "invalid-request", "network-error", "timeout", "cancelled"].includes(result.kind)) {
     throw new Error("The playground returned an unexpected response.");
   }
   return { result, status: response.status };

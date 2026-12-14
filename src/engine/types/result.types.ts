@@ -17,6 +17,8 @@ interface TestResultDetails {
 export type TestResult = TestResultDetails & (
   | { status: "PASS" | "FAIL"; response: HttpResponse }
   | { status: "ERROR"; response: HttpResponse | null; error: { kind: TestErrorKind; messages: string[] } }
+  | { status: "CANCELLED"; response: null }
+  | { status: "SKIPPED"; response: null }
 );
 
 export interface SuiteResult {
@@ -26,6 +28,8 @@ export interface SuiteResult {
     passed: number;
     failed: number;
     errors: number;
+    cancelled?: number;
+    skipped?: number;
     durationMs: number;
   };
 }

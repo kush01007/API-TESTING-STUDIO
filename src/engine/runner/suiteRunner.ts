@@ -6,7 +6,7 @@ import type { SuiteResult, TestResult } from "../types/result.types";
 import type { TestSuite } from "../types/test.types";
 import { runTest } from "./testRunner";
 
-export async function runSuite(tests: TestSuite): Promise<SuiteResult> {
+export async function runSuite(tests: TestSuite, signal?: AbortSignal): Promise<SuiteResult> {
   const startTime = performance.now();
   const results: TestResult[] = [];
   let passed = 0;
@@ -14,7 +14,9 @@ export async function runSuite(tests: TestSuite): Promise<SuiteResult> {
   let errors = 0;
 
   for (const test of tests) {
-    const result = await runTest(test);
+    const result: TestResult = signal?.aborted
+      ? { status: "SKIPPED", testId: test.id, name: test.name, response: null, assertionResults: [], durationMs: 0 }
+      : await runTest(test, signal);
     results.push(result);
 
     switch (result.status) {
@@ -30,5 +32,9 @@ export async function runSuite(tests: TestSuite): Promise<SuiteResult> {
     }
   }
 
-  return { results, summary: { total: results.length, passed, failed, errors, durationMs: performance.now() - startTime } };
+  const interrupted = signal?.aborted ? {
+    cancelled: results.filter((result) => result.status === "CANCELLED").length,
+    skipped: results.filter((result) => result.status === "SKIPPED").length,
+  } : {};
+  return { results, summary: { total: results.length, passed, failed, errors, ...interrupted, durationMs: performance.now() - startTime } };
 }

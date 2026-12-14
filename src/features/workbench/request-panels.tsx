@@ -133,7 +133,7 @@ function ResponsePanel({ result, tab, setTab, pretty, setPretty, busy, canSend, 
   const statusTone = response ? response.statusCode < 400 ? "positive" : response.statusCode < 500 ? "warning" : "negative" : "neutral";
   const tabs = [["body", "Body"], ["headers", displayCount("Headers", headerCount)], ["raw", "Raw"]] as const;
   const actions = panelActions("response", layout, setLayout);
-  const errors = { "invalid-request": "Invalid request", "network-error": "Network error", timeout: "Request timed out" };
+  const errors = { "invalid-request": "Invalid request", "network-error": "Network error", timeout: "Request timed out", cancelled: "Cancelled" };
   return <section className="dp-response-panel" aria-label="Response editor" aria-busy={busy}>
     <div className="dp-response-top">
       <div className="dp-response-title"><Radio size={15} /><strong id="dp-response-heading" tabIndex={-1}>Response</strong></div>

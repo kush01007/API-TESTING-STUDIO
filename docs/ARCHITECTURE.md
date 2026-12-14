@@ -1,6 +1,6 @@
 # AI API Testing Studio — System Architecture
 
-> **Status:** The integrated Workbench is the primary application at `/`. The former Playground is retained at authenticated development-only `/legacy`. The approved fixture-only prototype is retained at development-only `/design-preview`. Historical run persistence is planned.
+> **Status:** The integrated Workbench is the primary application at `/`. The former Playground is retained at authenticated development-only `/legacy`. The approved fixture-only prototype is retained at development-only `/design-preview`. Saved automation and redacted run history use PostgreSQL. See the [productivity upgrade](PRODUCTIVITY_UPGRADE.md).
 > Nothing in this document claims runtime feature implementation unless explicitly marked as **Implemented**.
 
 ---

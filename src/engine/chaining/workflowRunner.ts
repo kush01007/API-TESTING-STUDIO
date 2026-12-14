@@ -7,11 +7,11 @@ import { executeRequest } from "../executor/requestExecutor";
 import type { HttpRequest, JsonValue } from "../types/request.types";
 import { MAX_WORKFLOW_STEPS, MAX_WORKFLOW_TIMEOUT_MS, type WorkflowConfig, type WorkflowResult, type WorkflowStepResult } from "../types/workflow.types";
 import { extractVariable } from "./variableExtractor";
-import { resolveRequest, type VariableBindings } from "./variableResolver";
+import { resolveRequest, variableNames, type VariableBindings } from "./variableResolver";
 
 type RequestCheck = (request: HttpRequest) => { ok: true; value: HttpRequest } | { ok: false; message: string };
 
-export async function runWorkflow(config: WorkflowConfig, checkRequest?: RequestCheck, environment?: VariableBindings): Promise<WorkflowResult> {
+export async function runWorkflow(config: WorkflowConfig, checkRequest?: RequestCheck, environment?: VariableBindings, signal?: AbortSignal): Promise<WorkflowResult> {
   const { steps, timeoutMs } = config;
   if (steps.length < 1 || steps.length > MAX_WORKFLOW_STEPS) throw new Error("A chain must contain 1 to 10 steps.");
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_WORKFLOW_TIMEOUT_MS) throw new Error("Invalid chain timeout.");
@@ -26,11 +26,19 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
   const privateValues = new Set(environment?.privateValues);
   const results: WorkflowStepResult[] = [];
   let status: WorkflowResult["status"] = "PASS";
+  let stopped = false;
+  const unavailable = new Set<string>();
 
   for (const step of steps) {
     const result: WorkflowStepResult = { id: step.id, name: step.name, status: "SKIPPED", durationMs: 0, assertions: [], variables: [] };
     results.push(result);
-    if (status !== "PASS") continue;
+    if (stopped || signal?.aborted) continue;
+    const missing = variableNames(JSON.stringify(step.request)).find((name) => unavailable.has(name));
+    if (missing) {
+      result.message = `A previous step did not extract ${missing}.`;
+      for (const rule of step.extract ?? []) if (!variables.has(rule.name)) unavailable.add(rule.name);
+      continue;
+    }
 
     const stepStart = performance.now();
     try {
@@ -46,7 +54,12 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
 
       const requestedTimeout = request.timeoutMs ?? 10_000;
       if (!Number.isInteger(requestedTimeout) || requestedTimeout < 1) throw new Error("Invalid step timeout.");
-      const execution = await executeRequest({ ...request, timeoutMs: Math.min(requestedTimeout, timeLeft) });
+      const execution = await executeRequest({ ...request, timeoutMs: Math.min(requestedTimeout, timeLeft) }, signal);
+      if (execution.kind === "cancelled") {
+        result.status = status = "CANCELLED";
+        result.message = execution.message;
+        continue;
+      }
       if (execution.kind !== "response") {
         throw new Error(execution.kind === "timeout" && timeLeft <= requestedTimeout ? "The chain reached its total timeout." : execution.message);
       }
@@ -56,7 +69,8 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
       result.assertions = evaluation.results;
       if (remaining() < 1) throw new Error("The chain reached its total timeout.");
       if (!evaluation.passed) {
-        result.status = status = "FAIL";
+        result.status = "FAIL";
+        if (status === "PASS") status = "FAIL";
         result.message = "One or more assertions failed.";
         continue;
       }
@@ -70,6 +84,7 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
       if (remaining() < 1) throw new Error("The chain reached its total timeout.");
       for (const { name, value, sensitive } of extracted) {
         variables.set(name, value);
+        unavailable.delete(name);
         bindings.set(name, value);
         disabled.delete(name);
         unconfigured.delete(name);
@@ -86,12 +101,18 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
       result.message = error instanceof Error ? error.message : "The step could not be completed.";
     } finally {
       result.durationMs = performance.now() - stepStart;
+      if (result.status !== "PASS") {
+        for (const rule of step.extract ?? []) if (!variables.has(rule.name)) unavailable.add(rule.name);
+        stopped = Boolean(signal?.aborted) || !step.continueOnFailure || remaining() < 1;
+      }
     }
   }
 
+  if (signal?.aborted) status = "CANCELLED";
   return { status, durationMs: performance.now() - started, steps: results, summary: {
     total: results.length, passed: results.filter((step) => step.status === "PASS").length,
     failed: results.filter((step) => step.status === "FAIL").length, errors: results.filter((step) => step.status === "ERROR").length,
     skipped: results.filter((step) => step.status === "SKIPPED").length,
+    ...(status === "CANCELLED" ? { cancelled: results.filter((step) => step.status === "CANCELLED").length } : {}),
   } };
 }

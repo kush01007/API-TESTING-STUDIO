@@ -26,7 +26,8 @@ export function validateWorkflow(value: unknown): Validation<WorkflowConfig> {
   for (const [i, step] of (value.steps as unknown[]).entries()) {
     const label = `Step ${i + 1}.`;
     if (!isObject(step) || typeof step.id !== "string" || !step.id.trim() || ids.has(step.id) ||
-        typeof step.name !== "string" || !step.name.trim() || !isObject(step.request)) {
+        typeof step.name !== "string" || !step.name.trim() || !isObject(step.request) ||
+        (step.continueOnFailure !== undefined && typeof step.continueOnFailure !== "boolean")) {
       return invalid(`${label} Use a unique ID and provide a request.`);
     }
     const { url, method, body, headers, timeoutMs, auth: suppliedAuth } = step.request;
@@ -51,7 +52,7 @@ export function validateWorkflow(value: unknown): Validation<WorkflowConfig> {
     ids.add(step.id);
     steps.push({ id: step.id, name: step.name, request: { url, method, auth, body: body as JsonValue | undefined,
       timeoutMs: timeoutMs as number | undefined, headers: headers as HttpRequest["headers"] },
-    assertions: assertions.value, extract });
+    assertions: assertions.value, extract, ...(step.continueOnFailure ? { continueOnFailure: true } : {}) });
   }
   // Guard credentials before execution, not only in public-result redaction.
   // Ordinary header variables (for example, a product ID) may also be used in URLs.

@@ -23,6 +23,7 @@ enum RunKind {
   SUITE
   WORKFLOW
   REQUEST
+  REGRESSION
 }
 
 enum ResultStatus {
@@ -30,6 +31,7 @@ enum ResultStatus {
   FAIL
   ERROR
   SKIPPED
+  CANCELLED
 }
 
 enum AccountTokenPurpose {
@@ -89,6 +91,7 @@ model Session {
   userId    String   @db.Uuid
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   tokenHash String   @unique @db.Char(64)
+  userAgent String?  @db.VarChar(256)
   createdAt DateTime @default(now())
   expiresAt DateTime
 
@@ -201,6 +204,7 @@ model SavedRequest {
   createdAt    DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
   testCases    TestCase[]
+  testSuites   TestSuite[]
   steps        WorkflowStep[]
   baselines    RegressionBaseline[]
 
@@ -242,9 +246,13 @@ model TestSuite {
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
   cases     TestCase[]
+  requestId String?       @db.Uuid
+  request   SavedRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  generation Json?
   runs      TestRun[]
 
   @@index([projectId, name])
+  @@index([requestId])
 }
 
 model TestCase {
@@ -300,11 +308,14 @@ model RegressionBaseline {
   requestId   String       @db.Uuid
   request     SavedRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
   fingerprint String       @db.VarChar(128)
+  name        String       @default("Baseline") @db.VarChar(100)
   snapshot    Json
+  options     Json?
+  runs        TestRun[]
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
-  @@unique([requestId, fingerprint])
+  @@index([requestId, fingerprint])
 }
 
 model TestRun {
@@ -315,6 +326,10 @@ model TestRun {
   suite         TestSuite?   @relation(fields: [suiteId], references: [id], onDelete: SetNull)
   workflowId    String?      @db.Uuid
   workflow      Workflow?    @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+  baselineId    String?      @db.Uuid
+  baseline      RegressionBaseline? @relation(fields: [baselineId], references: [id], onDelete: SetNull)
+  definitionRevision String? @db.VarChar(32)
+  evidence      Json?
   environmentId String?      @db.Uuid
   environment   Environment? @relation(fields: [environmentId], references: [id], onDelete: SetNull)
   kind          RunKind
@@ -328,6 +343,7 @@ model TestRun {
   @@index([suiteId])
   @@index([workflowId])
   @@index([environmentId])
+  @@index([baselineId, startedAt])
 }
 
 model TestResult {

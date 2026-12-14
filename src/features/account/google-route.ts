@@ -71,7 +71,7 @@ export async function finishGoogle(request: Request) {
       if (hashOpaqueToken(sessionToken) !== challenge.link.sessionHash) return go(failure);
       return go(await linkGoogleAccount(challenge.link.userId, challenge.link.sessionHash, identity) ? account + "linked" : failure);
     }
-    const session = await loginWithGoogle(identity, sessionToken);
+    const session = await loginWithGoogle(identity, sessionToken, request.headers.get("user-agent"));
     if (!session) return go(withWorkbenchReturn("/login?google=existing", workbench));
     await setSessionCookie(session);
     return go("/");

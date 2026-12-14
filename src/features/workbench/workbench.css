@@ -457,6 +457,7 @@
 .dp-utility-head :is([role="tab"], .studio-quiet) { min-height: 30px; padding-block: 0; font-size: 11px; }
 .dp-utility-content { display: flex; align-items: center; min-height: 35px; max-height: 64px; overflow: auto; padding: 5px 12px; color: var(--studio-secondary); font-size: 12px; }
 .dp-utility-content code { overflow-wrap: anywhere; }
+.dp-utility-content[data-tab="variables"] { display: block; max-height: min(36vh, 270px); padding-block: 8px; }
 
 .dp-page-host { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
 .dp-page {

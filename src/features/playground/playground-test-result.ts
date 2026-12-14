@@ -30,6 +30,7 @@ export function publicAssertion(result: AssertionResult, redact: Redactor): Asse
 export function publicTestResult(result: TestResult, redact: Redactor): TestResult {
   const name = result.name && redact.text(result.name);
   const assertionResults = result.assertionResults.map((assertion) => publicAssertion(assertion, redact));
+  if (result.status === "CANCELLED" || result.status === "SKIPPED") return { ...result, name, assertionResults };
   if (result.status === "ERROR") {
     return { ...result, name, assertionResults, response: result.response && redact.response(result.response),
       error: { ...result.error, messages: result.error.messages.map(redact.text) } };

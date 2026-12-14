@@ -17,6 +17,7 @@ import { OpenApiImport, importedRequestValues } from "./openapi-import";
 import { HTTP_METHODS } from "@/features/playground/playground-config";
 import { EnvironmentPanel, EnvironmentSelector } from "@/features/workspace/environment-panel";
 import { executePlaygroundRequest } from "@/features/playground/playground-request-client";
+import { beginExecution } from "@/features/playground/execution-client";
 import type { RequestExecutionResult } from "@/engine/types/response.types";
 import { moveCatalogResources, useProjectCatalog } from "@/features/workspace/project-catalog";
 import { useProjectEnvironments } from "@/features/workspace/environment-client";
@@ -207,13 +208,14 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   const operation = useRef<"foreground" | "background" | undefined>(undefined);
   const queuedOpen = useRef<{ id: string; projectId: string; source: "editor" | "explorer" } | undefined>(undefined);
   const openRef = useRef<(id: string, source: "editor" | "explorer", projectId: string) => void>(undefined);
-  const sends = useRef(new Set<string>());
+  const sends = useRef(new Map<string, ReturnType<typeof beginExecution>>());
   const openRead = useRef<AbortController | undefined>(undefined);
   const mounted = useRef(false);
 
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; openRead.current?.abort(); };
+    const activeSends = sends.current;
+    return () => { mounted.current = false; openRead.current?.abort(); activeSends.forEach((send) => send.abort()); };
   }, []);
 
   const accessible = tabs.flatMap((tab) => {
@@ -451,17 +453,19 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     try { config = buildRequestDraft(tab.draft); }
     catch (badDraft) { invalid(tab, badDraft); return; }
     setIssue(tab.id);
-    sends.current.add(tab.id); setBusy(new Set(sends.current));
+    const execution = beginExecution(workspaceId);
+    sends.current.set(tab.id, execution); setBusy(new Set(sends.current.keys()));
     function result(result: RequestExecutionResult) {
-      if (mounted.current) patch(tab.id, (next) => receiveReply(next, tab, result, environmentKey));
+      if (mounted.current && sends.current.get(tab.id) === execution) patch(tab.id, (next) => next.instance === tab.instance ? receiveReply(next, tab, result, environmentKey) : next);
     }
     try {
-      const response = await executePlaygroundRequest(config, workspaceId, scope);
+      const response = await executePlaygroundRequest(config, workspaceId, scope, { ...execution, headers: { ...execution.headers, "x-studio-capture": "1" } });
       if ([401, 403].includes(response.status)) { onFailure(new WorkspaceRequestError("", response.status)); report("Execution access changed. Refresh your workspace and try again.", true); }
       else { result(response.result); if (response.status === 409) environments.retry(); }
     } catch {
-      result({ kind: "network-error", message: "Could not reach the playground endpoint. Check that Next.js is running.", durationMs: 0 });
-    } finally { sends.current.delete(tab.id); setBusy(new Set(sends.current)); }
+      result(execution.signal.aborted ? { kind: "cancelled", message: "Execution cancelled.", durationMs: 0 }
+        : { kind: "network-error", message: "Could not reach the playground endpoint. Check that Next.js is running.", durationMs: 0 });
+    } finally { if (sends.current.get(tab.id) === execution) sends.current.delete(tab.id); setBusy(new Set(sends.current.keys())); }
   }
 
   async function persist(tab: RequestTab, destination: string | null | undefined, name: string, draft = serializeRequestDraft(tab.draft),
@@ -559,6 +563,11 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     }).catch((problem) => report(message(problem, "Could not save the requests."), true));
   }
   function forget(ids: string[]) {
+    for (const id of ids) {
+      sends.current.get(id)?.abort();
+      sends.current.delete(id);
+    }
+    setBusy(new Set(sends.current.keys()));
     restore.closeDuringRestore(tabs.flatMap((tab) => ids.includes(tab.id) && tab.savedId ? [tab.savedId] : []));
     if (current && ids.includes(current.id)) {
       const next = currentTabs.filter(({ id }) => !ids.includes(id)).at(-1);
@@ -1129,7 +1138,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
             {loading && <div role="status" className="dp-result-notice">Loading saved request…</div>}
             {editor && current && project ? <RequestEditor key={current.instance} tab={current} update={update} issue={issues[current.id]} naming={titleName}
               rename={() => renameTitle(current.id)} save={save} saveAll={saveAll} saveAllReason={saveAllReason}
-              send={() => { void send(); }} busy={busy.has(current.id)} saving={savingRequest === current.id}
+                send={() => { void send(); }} cancel={() => { void sends.current.get(current.id)?.cancel(); }} busy={busy.has(current.id)} saving={savingRequest === current.id}
               writeInProgress={writeInProgress} readOnly={writing}
               canEdit={canEdit} environments={environments} stale={replyIsStale(current, environmentKey)} split={split} setSplit={setSplit}
               layout={layout} setLayout={setPanelLayout} view={tool!} navigate={go} addToChain={addToChain}
@@ -1148,13 +1157,27 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
               environment={tab.projectId === project?.id ? scopedEnvironment : undefined}
               ready={tab.projectId === project?.id && environments.runnable} readOnly={!canEdit || writing}
               onLoadExample={loadRegressionExample} onAccessError={onToolAccessError} />)}
-            {utility && current && project && <RequestUtilityPanel tab={utility} select={setUtility} environment={environments.active}
-              close={closeUtility} showTests={() => go("tests")} />}
+            {utility && current && project && <RequestUtilityPanel tab={utility} select={setUtility} environment={environments.active} environmentError={environments.error}
+              draft={current.draft} insert={canEdit && !writing ? (name, secret) => {
+                const reference = `{{${name}}}`;
+                if (secret) {
+                  patch(current.id, (tab) => ({ ...changeDraft(tab, { headers: [...tab.draft.headers, { id: Math.max(0, ...tab.draft.headers.map(({ id }) => id)) + 1, key: "", value: reference }] }), requestSection: "headers" }));
+                  go("request");
+                } else {
+                  const field = document.getElementById("dp-request-url") as HTMLInputElement | null;
+                  const url = current.draft.url;
+                  const start = field?.selectionStart ?? url.length;
+                  const end = field?.selectionEnd ?? start;
+                  patch(current.id, (tab) => changeDraft(tab, { url: url.slice(0, start) + reference + url.slice(end) }));
+                  requestAnimationFrame(() => { field?.focus(); field?.setSelectionRange(start + reference.length, start + reference.length); });
+                }
+              } : undefined} close={closeUtility} showTests={() => go("tests")} />}
           </div>
         {!scopeBlocked && catalog.projects?.filter(({ id }) => visitedProjects.has(id)).map((owner) => <div className="dp-page-host dp-recovered-page dp-integrated-workflow"
           key={owner.id} hidden={section !== "chains" || owner.id !== project?.id}>
           <PlaygroundWorkflow environmentControls={owner.id === project?.id ? <EnvironmentSelector catalog={environments} manage={() => go("environments")} /> : undefined} ref={(handle) => { if (handle) chains.current.set(owner.id, handle); else chains.current.delete(owner.id); }}
-            workspaceId={workspaceId} readOnly={!canEdit || writing} environmentPending={owner.id !== project?.id || !environments.runnable}
+              workspaceId={workspaceId} projectId={owner.id} environmentDetails={owner.id === project?.id ? environments.active : undefined}
+              readOnly={!canEdit || writing} environmentPending={owner.id !== project?.id || !environments.runnable}
             savedRequests={[...owner.requests, ...allCollections(owner).flatMap((folder) => folder.requests)].map((request) => ({ value: request.id, label: `${request.method ?? "Request"} ${request.name}` }))}
             addSaved={async (id) => {
               if (!canEdit || writing || owner.id !== project?.id) throw new Error("Select this project's workflow before adding a request.");
@@ -1177,7 +1200,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
         </div>
         {!scopeBlocked && catalog.projects?.filter(({ id }) => visitedProjects.has(id)).map((owner) => <div
           className="dp-page-host dp-recovered-page" key={`import-${owner.id}`} hidden={section !== "openapi" || project?.id !== owner.id}>
-          <OpenApiImport projectName={owner.name} readOnly={!canEdit || writing} onApply={applyOperation} onReview={reviewImport} onAccessError={onToolAccessError} />
+          <OpenApiImport projectName={owner.name} projectId={owner.id} workspaceId={workspaceId} folders={collectionPathOptions(owner.collections)}
+            onImported={catalog.refresh} readOnly={!canEdit || writing} onApply={applyOperation} onReview={reviewImport} onAccessError={onToolAccessError} />
         </div>)}
         {managementOpened && <div className="dp-page-host" hidden={section !== "settings" && section !== "account"}>
           <ManagementView accountPage={section === "account"} workspace={scopeBlocked ? undefined : workspace} account={account}

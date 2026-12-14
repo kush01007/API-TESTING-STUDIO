@@ -4,18 +4,17 @@ import { useId, useLayoutEffect, useRef } from "react";
 import { ArrowUpRight, X } from "lucide-react";
 import type { EnvironmentDetails } from "@/features/workspace/environment-data";
 import { Button, Tabs } from "@/features/playground/workspace-controls";
+import { VariableReferences } from "./variable-references";
+import type { RequestDraft } from "@/features/playground/request-draft";
 
 export type UtilityTab = "tests" | "variables";
 
-export function RequestUtilityPanel({ tab, select, environment, close, showTests }: {
+export function RequestUtilityPanel({ tab, select, environment, environmentError, draft, insert, close, showTests }: {
   tab: UtilityTab; select: (tab: UtilityTab) => void; environment?: EnvironmentDetails; close: () => void; showTests: () => void;
+  environmentError?: string; draft: RequestDraft; insert?: (name: string, secret: boolean) => void;
 }) {
   const group = useId();
   const panel = useRef<HTMLElement>(null);
-  const baseUrl = environment?.variables.find((variable) => variable.name === "baseUrl");
-  const baseUrlValue = !baseUrl ? "Unset" : !baseUrl.enabled ? "Disabled" : baseUrl.type === "secret"
-    ? baseUrl.configured ? "Secret configured" : "Secret unset"
-    : baseUrl.value || "Unset";
   useLayoutEffect(() => {
     panel.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
   }, []);
@@ -28,11 +27,12 @@ export function RequestUtilityPanel({ tab, select, environment, close, showTests
       <span className="dp-preview-chip">{environment?.name ?? "No environment"}</span>
       <Button variant="quiet" title="Close utility panel" aria-label="Close utility panel" onClick={close}><X size={15} /></Button>
     </div>
-    <div className="dp-utility-content" role="tabpanel" id={`${group}-panel-${tab}`} aria-labelledby={`${group}-tab-${tab}`}>
+    <div className="dp-utility-content" data-tab={tab} role="tabpanel" id={`${group}-panel-${tab}`} aria-labelledby={`${group}-tab-${tab}`}>
       {tab === "tests" && <p>Review test cases and runs in Tests.
         <Button variant="quiet" onClick={showTests}>Open Tests <ArrowUpRight size={13} /></Button>
       </p>}
-      {tab === "variables" && <p><strong>{environment?.name ?? "Environment"}</strong> <code>baseUrl</code> <code>{baseUrlValue}</code></p>}
+      {tab === "variables" && <VariableReferences environment={environment} error={environmentError} insert={insert}
+        templates={[draft.url, draft.bodyText, ...draft.headers.map(({ value }) => value), ...draft.queries.map(({ value }) => value), draft.auth.username, draft.auth.value]} />}
     </div>
   </aside>;
 }

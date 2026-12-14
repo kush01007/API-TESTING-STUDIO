@@ -8,7 +8,7 @@ import { Button, EmptyState, LoadingState, StatusBadge, Tabs, TabPanel } from ".
 
 const views = [["body", "Body"], ["headers", "Headers"], ["raw", "Raw"]] as const;
 type ResponseView = (typeof views)[number][0];
-const errors = { "invalid-request": "Invalid request", "network-error": "Network error", timeout: "Request timed out" };
+const errors = { "invalid-request": "Invalid request", "network-error": "Network error", timeout: "Request timed out", cancelled: "Cancelled" };
 
 export function WorkspaceResponse({ result, busy, canSend, workbench }: { result: RequestExecutionResult | null; busy: boolean; canSend: boolean; workbench?: { controls: ReactNode; stale: boolean; view: ResponseView; onView: (view: ResponseView) => void } }) {
   const [legacyView, setView] = useState<ResponseView>("body");

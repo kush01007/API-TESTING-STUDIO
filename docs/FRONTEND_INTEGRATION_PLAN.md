@@ -359,6 +359,8 @@ Automatic review rejected the live Neon write walkthrough because it could not v
 
 ### Phase 4 — Verification, cleanup and cutover
 
+The subsequent [Platform Functionality and Productivity Upgrade](PRODUCTIVITY_UPGRADE.md) connects the automation models to Workbench, adds durable regression evidence and bulk imports, and extends cancellation, variable inspection and session controls. Treat that report as the current record for those capabilities. Earlier phase notes describe the application at their respective checkpoints.
+
 See the [Phase 4 recovery and product review](design-preview/PHASE_4_RECOVERY.md) for the Environments and Management integration, disposable Neon and Chromium results, and remaining product recommendations. The primary Workbench still serves `/`. The Design Preview and Legacy routes remain development references.
 
 1. The authenticated Workbench is served from `src/app/page.tsx`; `src/app/legacy/page.tsx` retains the old Playground behind development and workspace authentication checks.

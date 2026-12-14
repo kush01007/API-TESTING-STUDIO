@@ -68,7 +68,7 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 async function readPlaygroundInput(request: Request, maxBytes: number | undefined, executes: boolean, useEnvironment: boolean): Promise<Validation<{
-  data: unknown; bindings?: VariableBindings; secretValues: JsonValue[];
+  data: unknown; bindings?: VariableBindings; secretValues: JsonValue[]; workspaceId?: string; userId: string;
 }>> {
   if (process.env.NODE_ENV !== "development") return invalid("The playground is available only in development.", 404);
   if (!isStudioRequest(request)) return invalid("A same-origin request is required.", 403);
@@ -83,14 +83,14 @@ async function readPlaygroundInput(request: Request, maxBytes: number | undefine
     const input = await readJson(request, maxBytes);
     if (!input.ok) return input;
     const environmentId = useEnvironment ? request.headers.get(environmentHeader) : null;
-    if (environmentId === null) return { ok: true, value: { data: input.value, secretValues: [] } };
+    if (environmentId === null) return { ok: true, value: { data: input.value, secretValues: [], workspaceId, userId: user.id } };
     if (!workspaceId) return invalid("Choose a workspace and project before using an environment.");
     // Recheck membership after reading the body and before loading any stored variables.
     const environment = await environmentBindings(workspaceDb(), workspaceId, {
       environmentId: idOf(environmentId), projectId: idOf(request.headers.get(projectHeader)),
       revision: request.headers.get(environmentRevisionHeader) ?? undefined,
     }, executes ? "execute" : "preview", user.id);
-    return { ok: true, value: { data: input.value, ...environment } };
+    return { ok: true, value: { data: input.value, ...environment, workspaceId, userId: user.id } };
   } catch (error) {
     if (error instanceof WorkspaceInputError) return invalid(error.message);
     if (error instanceof EnvironmentSecretError) return invalid(error.message, 503);

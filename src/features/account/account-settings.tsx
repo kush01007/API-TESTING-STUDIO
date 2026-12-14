@@ -14,6 +14,7 @@ import { AccountAvatar } from "./account-avatar";
 import { GoogleMark } from "./google-mark";
 import { beginGoogle } from "./account-client";
 import { validateName, validateNewPassword } from "./account-input";
+import { SessionInventory } from "./session-inventory";
 
 const sections = [
   { id: "profile", name: "Profile", icon: UserRound },
@@ -174,6 +175,7 @@ export function AccountSettings({ account, googleEnabled, notice, embedded = fal
 
       <section id="settings-sessions" hidden={activeSection !== "sessions"} className={sectionStyle} aria-labelledby="sessions-heading">
         <h2 id="sessions-heading" className={managed ? "sr-only" : headingStyle}>Sessions</h2>
+        {managed && activeSection === "sessions" && <SessionInventory />}
         <div className="min-w-0">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">

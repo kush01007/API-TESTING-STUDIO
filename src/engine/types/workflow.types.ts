@@ -25,6 +25,7 @@ export interface WorkflowStep {
   request: HttpRequest;
   assertions: readonly AssertionDefinition[];
   extract?: readonly VariableExtraction[];
+  continueOnFailure?: boolean;
 }
 
 export interface WorkflowConfig {
@@ -35,7 +36,7 @@ export interface WorkflowConfig {
 export interface WorkflowStepResult {
   id: string;
   name: string;
-  status: "PASS" | "FAIL" | "ERROR" | "SKIPPED";
+  status: "PASS" | "FAIL" | "ERROR" | "SKIPPED" | "CANCELLED";
   durationMs: number;
   request?: HttpRequest;
   response?: HttpResponse;
@@ -45,8 +46,8 @@ export interface WorkflowStepResult {
 }
 
 export interface WorkflowResult {
-  status: "PASS" | "FAIL" | "ERROR";
+  status: "PASS" | "FAIL" | "ERROR" | "CANCELLED";
   durationMs: number;
   steps: WorkflowStepResult[];
-  summary: { total: number; passed: number; failed: number; errors: number; skipped: number };
+  summary: { total: number; passed: number; failed: number; errors: number; skipped: number; cancelled?: number };
 }

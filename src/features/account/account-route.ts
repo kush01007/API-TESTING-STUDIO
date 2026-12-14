@@ -28,7 +28,8 @@ export async function authenticate(request: Request, action: "signup" | "login")
   }
   try {
     const previousToken = await currentSessionToken();
-    const result = signup?.ok ? await registerAccount(signup.value, previousToken) : await loginAccount(credentials.value, previousToken);
+    const agent = request.headers.get("user-agent");
+    const result = signup?.ok ? await registerAccount(signup.value, previousToken, agent) : await loginAccount(credentials.value, previousToken, agent);
     if (!result) return loginFailure();
     await setSessionCookie(result.session);
     if (action === "signup" && accountEmailConfigured()) {

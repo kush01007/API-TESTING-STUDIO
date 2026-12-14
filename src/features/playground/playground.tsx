@@ -39,7 +39,7 @@ import { buildRequestDraft, exampleBody, registrationUrl, RequestDraftError, ser
 import { KeyValueEditor } from "./request-rows";
 type Method = (typeof HTTP_METHODS)[number];
 const requestSections = [["params", "Params"], ["headers", "Headers"], ["body", "Body"], ["auth", "Auth"]] as const;
-const requestErrorStatus = { "invalid-request": "Invalid request", "network-error": "Network error", timeout: "Timed out" };
+const requestErrorStatus = { "invalid-request": "Invalid request", "network-error": "Network error", timeout: "Timed out", cancelled: "Cancelled" };
 
 export function Playground({ user, development, initialWorkspaces, initialWorkspace, initialProjectId, initialSection, initialError, initialRequest }: {
   user: AccountIdentity; development: boolean; initialWorkspaces: WorkspaceSummary[]; initialWorkspace?: WorkspaceSummary;

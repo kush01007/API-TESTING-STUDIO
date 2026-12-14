@@ -6,7 +6,7 @@
 
 import { playgroundHeaders } from "@/features/playground/playground-request-client";
 import type { EnvironmentScope } from "@/features/workspace/environment-data";
-import { Fragment, useId, useImperativeHandle, useRef, useState, type Ref, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useImperativeHandle, useRef, useState, type Ref, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, GitBranch, Play, Plus, Trash2 } from "lucide-react";
 import { isVariableName } from "@/engine/chaining/variableExtractor";
 import { variableNames } from "@/engine/chaining/variableResolver";
@@ -22,10 +22,15 @@ import { ActionMenu } from "./action-menu";
 import { RequestJsonEditor } from "./request-code-editor";
 import { Blank } from "./controls";
 import { MAX_PLAYGROUND_ASSERTIONS } from "@/features/playground/playground-test-config";
+import { beginExecution } from "@/features/playground/execution-client";
+import { AutomationLibrary, type SavedItem } from "./automation-library";
+import { VariableReferences } from "./variable-references";
+import type { EnvironmentDetails } from "@/features/workspace/environment-data";
 
 type StepDraft = {
   id: string; name: string; method: string; url: string; headers: string; body: string;
   auth: AuthDraft; expected: string; timeout: string; assertions: AssertionDraft[]; extract: VariableExtraction[];
+  continueOnFailure?: boolean;
 };
 
 const control = "studio-control mt-1 block w-full";
@@ -49,6 +54,7 @@ export function workflowStepDraft(step: WorkflowStep): StepDraft {
     timeout: String(request.timeoutMs ?? ""),
     assertions: assertionDrafts(additional),
     extract: step.extract?.map((rule) => ({ ...rule })) ?? [],
+    continueOnFailure: step.continueOnFailure,
   };
 }
 
@@ -85,7 +91,7 @@ function buildStep(draft: StepDraft, index: number): WorkflowStep {
   catch (error) { throw new Error(`${label} ${error instanceof Error ? error.message : "Check the response assertions."}`); }
   return { id: draft.id, name: draft.name, request: { url: draft.url, method: draft.method, auth: requestAuth(draft.auth), timeoutMs,
     headers: headers as Record<string, string> | undefined, body: body as JsonValue | undefined },
-    assertions: [{ type: "status", expected: Number(draft.expected) }, ...additional], extract: draft.extract,
+    assertions: [{ type: "status", expected: Number(draft.expected) }, ...additional], extract: draft.extract, continueOnFailure: draft.continueOnFailure,
   };
 }
 
@@ -135,11 +141,12 @@ function StepEditor({ step, running, onEdit, view }: {
   </div>;
 }
 
-export function PlaygroundWorkflow({ ref, workspaceId, readOnly = false, environment, scopeKey, onAccessError, environmentPending = false, savedRequests = [], addSaved, environmentControls }: {
-  ref?: Ref<WorkflowDraftActions>; workspaceId?: string; readOnly?: boolean; environment?: EnvironmentScope; scopeKey?: string;
+export function PlaygroundWorkflow({ ref, workspaceId, projectId, readOnly = false, environment, environmentDetails, scopeKey, onAccessError, environmentPending = false, savedRequests = [], addSaved, environmentControls }: {
+  ref?: Ref<WorkflowDraftActions>; workspaceId?: string; projectId?: string; readOnly?: boolean; environment?: EnvironmentScope; scopeKey?: string;
   onAccessError?: (status: number) => void; environmentPending?: boolean;
   savedRequests?: { value: string; label: string }[]; addSaved?: (id: string) => Promise<void>;
   environmentControls?: ReactNode;
+  environmentDetails?: EnvironmentDetails;
 }) {
   const group = useId();
   const [add, setAdd] = useState(false);
@@ -148,6 +155,11 @@ export function PlaygroundWorkflow({ ref, workspaceId, readOnly = false, environ
   const addInFlight = useRef(false);
   const [addError, setAddError] = useState("");
   const inFlight = useRef(false);
+  const execution = useRef<ReturnType<typeof beginExecution>>(null);
+  useEffect(() => () => execution.current?.abort(), []);
+  const [saved, setSaved] = useState<SavedItem<WorkflowConfig> | null>(null);
+  const [edited, setEdited] = useState(false);
+  const [runNotice, setRunNotice] = useState("");
   const [steps, setSteps] = useState<StepDraft[]>([]);
   const stepsRef = useRef<StepDraft[]>([]);
   const [selectedId, selectStep] = useState("");
@@ -166,6 +178,7 @@ export function PlaygroundWorkflow({ ref, workspaceId, readOnly = false, environ
     stepsRef.current = next;
     setSteps(next);
     setOutcome(null);
+    setEdited(true);
   }
 
   function appendRequest(request: HttpRequest, name = `Step ${stepsRef.current.length + 1}`) {
@@ -184,19 +197,24 @@ export function PlaygroundWorkflow({ ref, workspaceId, readOnly = false, environ
     if (inFlight.current || addInFlight.current || readOnly || environmentPending || !validTimeout || needsExpectedStatus || !stepsRef.current.length) return;
     inFlight.current = true;
     setOutcome(null);
+    setRunNotice("");
     setRunning(true);
+    const tracked = beginExecution(workspaceId);
+    execution.current = tracked;
     try {
       const config: WorkflowConfig = { steps: stepsRef.current.map(buildStep), timeoutMs: Number(timeout) };
       const reply = await fetch("/api/playground/workflows/run", {
-        method: "POST", headers: playgroundHeaders(workspaceId, environment), body: JSON.stringify(config),
+        method: "POST", headers: { ...playgroundHeaders(workspaceId, environment), ...tracked.headers }, signal: tracked.signal,
+        body: JSON.stringify(saved && !edited ? { saved: { id: saved.id, revision: saved.revision, projectId } } : config),
       });
       if (reply.status === 401 || reply.status === 403) onAccessError?.(reply.status);
       const data = await reply.json();
       if (!reply.ok) throw new Error(data.message ?? "Could not run the chain.");
       setOutcome({ scopeKey, result: data as WorkflowResult });
+      setRunNotice(data.historyError ?? (data.runId ? "Run saved to history." : ""));
       setView("results");
     } catch (problem) {
-      const message = problem instanceof Error ? problem.message : "Could not run the chain.";
+      const message = tracked.signal.aborted ? "Execution cancelled." : problem instanceof Error ? problem.message : "Could not run the chain.";
       setOutcome({ scopeKey, error: message });
       const stepIndex = /^Step (\d+)\./.exec(message)?.[1];
       if (stepIndex) {
@@ -206,6 +224,7 @@ export function PlaygroundWorkflow({ ref, workspaceId, readOnly = false, environ
       setView(/\bAssertion\b/i.test(message) ? "assertions" : /\bExtraction\b/i.test(message) ? "extraction" : "steps");
     } finally {
       inFlight.current = false;
+      execution.current = null;
       setRunning(false);
     }
   }
@@ -224,19 +243,30 @@ export function PlaygroundWorkflow({ ref, workspaceId, readOnly = false, environ
 
   return <div className="dp-page dp-workpage">
     <div className="dp-page-heading"><div className="dp-page-title"><span className="dp-page-icon"><GitBranch size={20} /></span><div><h1 id={`${group}-heading`}>Chained testing</h1><p>Configure sequential requests and inspect variable handoffs.</p></div></div>
-      <div className="dp-actions"><Button disabled title="Cancellation is not supported by the workflow runner.">Cancel</Button><Button disabled title="Persistent workflows are planned in Advanced Workflows.">Save workflow</Button>
+      <div className="dp-actions"><Button disabled={!running} onClick={() => void execution.current?.cancel()}>Cancel</Button>
         <Button variant="primary" disabled={running || adding || !steps.length || needsExpectedStatus || !validTimeout || readOnly || environmentPending} onClick={run}><Play size={14} />{running ? "Running chain…" : "Run chain"}</Button></div></div>
     <div className="dp-pane-toolbar dp-workflow-toolbar">{environmentControls}<Button disabled={running || adding || readOnly} onClick={loadExample}>Load Sandbox Example</Button>
-      <label className="dp-field">Total timeout (ms)<input className="studio-control" type="number" min="1" max={MAX_WORKFLOW_TIMEOUT_MS} disabled={running || adding || readOnly} value={timeout} onChange={(event) => {setTimeoutValue(event.target.value);setOutcome(null);}} /></label>
-      <label className="dp-check"><input type="checkbox" checked disabled />Stop on failure</label>
-      <Button disabled title="Continue on Failure is planned in Advanced Workflows.">Continue on Failure</Button></div>
+      <label className="dp-field">Total timeout (ms)<input className="studio-control" type="number" min="1" max={MAX_WORKFLOW_TIMEOUT_MS} disabled={running || adding || readOnly} value={timeout} onChange={(event) => {setTimeoutValue(event.target.value);setOutcome(null);setEdited(true);}} /></label>
+      {selected && <label className="dp-check"><input type="checkbox" checked={Boolean(selected.continueOnFailure)} disabled={running || adding || readOnly}
+        onChange={(event) => edit(steps.map((step) => step.id === selected.id ? { ...step, continueOnFailure: event.target.checked } : step))} />Continue on failure for this step</label>}</div>
+    {workspaceId && projectId && <AutomationLibrary label="workflow" endpoint="automation/workflows" workspaceId={workspaceId} projectId={projectId}
+      selected={saved} blocked={running || adding} readOnly={readOnly}
+      saveReason={!steps.length || needsExpectedStatus || !validTimeout ? "Configure requests, expected statuses and a valid timeout before saving." : undefined}
+      definition={() => ({ steps: stepsRef.current.map(buildStep), timeoutMs: Number(timeout) })}
+      onOpen={(item) => {
+        const opened = item.definition.steps.map(workflowStepDraft);
+        edit(opened); setTimeoutValue(String(item.definition.timeoutMs)); selectStep(opened[0]?.id ?? ""); setView("steps");
+        nextId.current = opened.length + 1; setSaved(item); setEdited(false);
+      }} onSaved={(item, mode) => { setSaved(item); if (mode === "save") setEdited(false); }}
+      onClear={() => { setSaved(null); setRunNotice(""); }} />}
     {running && <LoadingState>Running steps in order…</LoadingState>}
     {environmentPending && <p className="dp-help-line text-warning">Wait for the selected environment to load.</p>}
     {needsExpectedStatus && <p className="dp-help-line text-warning">Enter an expected HTTP status for every step. <Button variant="quiet" onClick={() => { if (missingStatusStep) selectStep(missingStatusStep.id); setView("steps"); }}>Review step</Button></p>}
     {!validTimeout && <p className="dp-help-line text-warning">Enter a total timeout from 1 to {MAX_WORKFLOW_TIMEOUT_MS} ms.</p>}
     {stale && <p className="dp-result-notice text-warning" role="status">Outdated chain results. Run the chain with the current environment.</p>}
     {error && <p className="dp-form-message text-negative" role="alert">{error}</p>}
-    {result && <p className="dp-result-notice" role="status">{result.summary.passed} passed · {result.summary.failed} failed · {result.summary.errors} errors · {result.summary.skipped} skipped · {result.durationMs.toFixed(1)} ms</p>}
+    {runNotice && <p className="dp-help-line" role="status">{runNotice}</p>}
+    {result && <p className="dp-result-notice" role="status"><ExecutionBadge status={result.status} /> {result.summary.passed} passed · {result.summary.failed} failed · {result.summary.errors} errors · {result.summary.skipped} skipped · {result.durationMs.toFixed(1)} ms</p>}
     <div className="dp-workgrid dp-builder">
       <aside className="dp-worknav" aria-label="Workflow steps"><div className="dp-pane-heading"><div><h2>Workflow steps</h2><p>{steps.length}/{MAX_WORKFLOW_STEPS} sequential steps</p></div><Button variant="quiet" aria-label="Add step" disabled={running || adding || readOnly || steps.length >= MAX_WORKFLOW_STEPS} onClick={() => setAdd(!add)}><Plus size={16} /></Button></div>
         {add && <div className="dp-local-form"><Dropdown label="Request for new step" value={source} options={[{ value: "", label: "Blank step" }, ...savedRequests]} disabled={adding || running || readOnly} onChange={setSource} />
@@ -256,6 +286,13 @@ export function PlaygroundWorkflow({ ref, workspaceId, readOnly = false, environ
           <ActionMenu label="Step options" actions={[{label:"Remove step",danger:true,disabled:running || adding || readOnly,run:() => {const next=steps.filter((step) => step.id !== selectedId);edit(next);selectStep((next[selectedIndex] ?? next[selectedIndex-1])?.id ?? "");}}]} />
         </div></div>
         <div className="dp-tab-line"><Tabs group={group} label="Step configuration" value={view} items={workflowViews} onChange={setView} /></div>
+        <details className="min-w-0 px-3 py-2"><summary className="cursor-pointer text-xs text-secondary">Step variables</summary>
+          <VariableReferences environment={environmentDetails} templates={[selected.url, selected.headers, selected.body, selected.auth.username, selected.auth.value]}
+            runtime={steps.slice(0, selectedIndex).flatMap((step, index) => step.extract.map((rule) => ({
+              name: rule.name, sensitive: rule.sensitive || Boolean(result?.steps[index]?.variables.find(({ name, sensitive }) => name === rule.name && sensitive)),
+              available: !stale && Boolean(result?.steps[index]?.variables.some(({ name }) => name === rule.name)),
+            })))} />
+        </details>
         <fieldset role="tabpanel" id={`${group}-panel-${view === "results" ? "steps" : view}`} aria-labelledby={`${group}-tab-${view === "results" ? "steps" : view}`} disabled={running || adding || readOnly} hidden={view === "results"}><StepEditor key={selected.id} step={selected} running={running || adding || readOnly} view={view} onEdit={(next) => edit(stepsRef.current.map((step) => step.id === selectedId ? next : step))} /></fieldset>
         <div className="dp-pane-body" role="tabpanel" id={`${group}-panel-results`} aria-labelledby={`${group}-tab-results`} hidden={view !== "results"}>
       {result ? <div className="min-w-0 space-y-2 p-3">
@@ -271,7 +308,7 @@ export function PlaygroundWorkflow({ ref, workspaceId, readOnly = false, environ
           <td>{steps[index]?.expected || "—"}</td><td>{step.response?.statusCode ?? "—"}</td><td>{step.durationMs.toFixed(1)} ms</td><td><ExecutionBadge status={step.status} /></td>
           </tr><tr><td colSpan={5}>
           {step.message && <p className="mt-1 wrap-anywhere text-negative">{step.message}</p>}
-          {step.status === "SKIPPED" && <p className="mt-1 text-secondary">An earlier step stopped the chain.</p>}
+          {step.status === "SKIPPED" && !step.message && <p className="mt-1 text-secondary">{result.status === "CANCELLED" ? "Cancelled before this step started." : "An earlier step stopped the chain."}</p>}
           {step.variables.length > 0 && <dl className="mt-2 flex min-w-0 flex-wrap gap-2 font-mono text-xs">
             {step.variables.map((variable) => <div key={variable.name} className="min-w-0 rounded bg-hover px-1.5 py-1 wrap-anywhere">
               <dt className="inline font-semibold">{variable.name}</dt><dd className="inline"> = {JSON.stringify(variable.value)}</dd>
