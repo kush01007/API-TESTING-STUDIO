@@ -4,11 +4,13 @@ import type { JsonValue, RequestAuth } from "@/engine/types/request.types";
 import { DEFAULT_TIMEOUT_MS, HTTP_METHODS, MAX_TIMEOUT_MS } from "@/features/playground/playground-config";
 import { safeCredentialReference } from "./request-template";
 import { scanAuthoredJson } from "./authored-json";
+import { bodyModes, type AdvancedDraft } from "./advanced-draft";
+import { cookiePairs, mapCredentialText } from "@/features/playground/credential-text";
 
 export type RequestMethod = (typeof HTTP_METHODS)[number];
-export type RequestRow = { key: string; value: string };
+export type RequestRow = { key: string; value: string; enabled?: boolean };
 export type SavedAuth = ({ type: "none" | "basic" | "bearer" } | Pick<Extract<RequestAuth, { type: "api-key" }>, "type" | "location" | "name">) & { username?: string; value?: string };
-export type SavedConfig = { headers: RequestRow[]; queries: RequestRow[]; auth: SavedAuth; body?: JsonValue; bodyText?: string; needsSecrets: boolean };
+export type SavedConfig = { headers: RequestRow[]; queries: RequestRow[]; auth: SavedAuth; body?: JsonValue; bodyText?: string; needsSecrets: boolean; advanced?: AdvancedDraft };
 export type SavedDraft = { method: RequestMethod; url: string; timeoutMs: number; config: SavedConfig };
 export type RequestSummary = { id: string; name: string; method: RequestMethod | null; incomplete?: boolean; pending?: boolean };
 export type SavedRequest = { id: string; name: string; collectionId: string | null; revision: string; method: RequestMethod | null;
@@ -17,7 +19,7 @@ export type CollectionSummary = { id: string; name: string; parentCollectionId: 
 export type ProjectSummary = { id: string; name: string; description: string; requests: RequestSummary[]; collections: CollectionSummary[] };
 export const WORKSPACE_BODY_LIMIT = 64 * 1024;
 
-export type DraftField = "url" | "params" | "headers" | "body" | "auth" | "timeout";
+export type DraftField = "url" | "params" | "path" | "cookies" | "headers" | "body" | "auth" | "timeout";
 export class WorkspaceInputError extends Error {
   constructor(message: string, readonly field?: DraftField) { super(message); }
 }
@@ -52,16 +54,17 @@ export function optionalId(value: unknown): string | null {
 
 export const sensitiveName = /(?:auth(?:orization)?|password|passwd|credentials?|secret|token|cookie|api[-_ ]?key|private[-_ ]?key|session[-_ ]?id|signature)$/i;
 
-function rowsOf(value: unknown, kind: "headers" | "queries"): RequestRow[] {
-  const field = kind === "headers" ? "headers" : "params";
-  if (!Array.isArray(value) || value.length > 100) throw new WorkspaceInputError("Use at most 100 headers and 100 query rows.", field);
+function rowsOf(value: unknown, kind: "headers" | "queries" | "path" | "cookies" | "body"): RequestRow[] {
+  const field = kind === "queries" ? "params" : kind;
+  if (!Array.isArray(value) || value.length > 100) throw new WorkspaceInputError("Use at most 100 rows in each request section.", field);
   return value.map((item) => {
-    const { key, value } = object(item);
+    const { key, value, enabled } = object(item);
     if (typeof key !== "string" || key.length > 256 || typeof value !== "string" || value.length > 8192 ||
         key.includes("\0") || value.includes("\0") || !key.isWellFormed() || !value.isWellFormed()) {
-      throw new WorkspaceInputError("Header and query rows need valid names and text values.", field);
+      throw new WorkspaceInputError("Request rows need valid names and text values.", field);
     }
-    return { key, value };
+    if (enabled !== undefined && typeof enabled !== "boolean") throw new WorkspaceInputError("Choose whether the row is enabled.", field);
+    return { key, value, ...(enabled === false && { enabled }) };
   });
 }
 
@@ -130,6 +133,7 @@ export function savedDraft(value: unknown): SavedDraft {
   const config = object(input.config);
   const headers = rowsOf(config.headers, "headers");
   const queries = rowsOf(config.queries, "queries");
+  const advancedInput = config.advanced === undefined ? undefined : object(config.advanced);
   const authInput = object(config.auth);
   const auth = authOf(authInput);
   const secrets = new Set<string>();
@@ -144,7 +148,37 @@ export function savedDraft(value: unknown): SavedDraft {
   }
   for (const key of ["token", "username", "password", "value"]) remember(authInput[key]);
   for (const { key, value } of [...headers, ...queries]) if (sensitive(key)) remember(value);
+  for (const { key, value } of headers) if (key.toLowerCase().trim() === "cookie") for (const pair of cookiePairs(value)) remember(pair.value);
   for (const { key, value } of urlQuery) if (sensitive(key)) remember(value);
+
+  const additional = advancedInput && {
+    path: rowsOf(advancedInput.path ?? [], "path"),
+    cookies: rowsOf(advancedInput.cookies ?? [], "cookies"),
+    form: rowsOf(advancedInput.form ?? [], "body"),
+    multipart: Array.isArray(advancedInput.multipart) && advancedInput.multipart.length <= 100 ? advancedInput.multipart.map((item) => {
+      const row = object(item);
+      const checked = rowsOf([{ key: row.key, value: row.value ?? "", enabled: row.enabled }], "body")[0];
+      return row.value === undefined ? { key: checked.key, ...(checked.enabled === false && { enabled: false }) } : checked;
+    }) : undefined,
+    text: advancedInput.text === undefined ? undefined : object(advancedInput.text),
+  };
+  if (advancedInput?.multipart !== undefined && !additional?.multipart) throw new WorkspaceInputError("Use at most 100 multipart fields.", "body");
+  if (additional) {
+    for (const { value } of additional.cookies) remember(value);
+    for (const row of [...additional.path, ...additional.form, ...(additional.multipart ?? [])]) {
+      if (!("value" in row) || typeof row.value !== "string") continue;
+      if (sensitive(row.key)) remember(row.value);
+      mapCredentialText(row.value, sensitive, (credential) => { remember(credential); return credential; });
+    }
+    for (const mode of ["text", "xml", "html"] as const) {
+      const value = additional.text?.[mode];
+      if (value === undefined) continue;
+      if (typeof value !== "string" || value.length > WORKSPACE_BODY_LIMIT || value.includes("\0") || !value.isWellFormed()) {
+        throw new WorkspaceInputError("Keep each body draft within 64 KiB and remove invalid characters.", "body");
+      }
+      mapCredentialText(value, sensitive, (credential) => { remember(credential); return credential; });
+    }
+  }
 
   const bodyText = config.bodyText;
   if (bodyText !== undefined && (typeof bodyText !== "string" || bodyText.length > WORKSPACE_BODY_LIMIT || bodyText.includes("\0") || !bodyText.isWellFormed())) {
@@ -187,10 +221,10 @@ export function savedDraft(value: unknown): SavedDraft {
     }
     return value;
   }
-  function cleanRows(items: RequestRow[]) {
-    return items.map(({ key, value }) => {
-      if (sensitive(key) && !safeCredentialReference.test(value)) { needsSecrets = true; return { key, value: "" }; }
-      return { key, value: cleanText(value) };
+  function cleanRows(items: RequestRow[], all = false) {
+    return items.map((row) => {
+      if ((all || sensitive(row.key)) && row.value && !safeCredentialReference.test(row.value)) { needsSecrets = true; return { ...row, value: "" }; }
+      return { ...row, value: cleanText(row.value) };
     });
   }
 
@@ -215,8 +249,27 @@ export function savedDraft(value: unknown): SavedDraft {
   }
   const safeHeaders = cleanRows(headers);
   const safeQueries = cleanRows(queries);
+  let advanced: AdvancedDraft | undefined;
+  if (advancedInput && additional) {
+    const mode = advancedInput.mode === undefined ? undefined : bodyModes.find(({ value }) => value === advancedInput.mode)?.value;
+    if (advancedInput.mode !== undefined && !mode) throw new WorkspaceInputError("Choose a supported body format.", "body");
+    const text: AdvancedDraft["text"] = {};
+    for (const kind of ["text", "xml", "html"] as const) {
+      const value = additional.text?.[kind];
+      if (typeof value !== "string") continue;
+      text[kind] = cleanText(mapCredentialText(value, sensitive, (credential) => {
+        if (!credential || safeCredentialReference.test(credential)) return credential;
+        needsSecrets = true;
+        return "";
+      }));
+    }
+    advanced = { ...(mode && { mode }), ...(Object.keys(text).length && { text }),
+      path: cleanRows(additional.path), cookies: cleanRows(additional.cookies, true), form: cleanRows(additional.form),
+      ...(additional.multipart && { multipart: additional.multipart.map((row) => "value" in row ? cleanRows([row])[0] : row) }),
+      ...(advancedInput.binary !== undefined && { binary: {} }) };
+  }
   const result = { method, url, timeoutMs, config: { headers: safeHeaders, queries: safeQueries, auth, needsSecrets,
-    ...(safeBodyText !== undefined ? { bodyText: safeBodyText } : body === undefined ? {} : { body }) } };
+    ...(advanced && { advanced }), ...(safeBodyText !== undefined ? { bodyText: safeBodyText } : body === undefined ? {} : { body }) } };
   if (new TextEncoder().encode(JSON.stringify(result)).length > WORKSPACE_BODY_LIMIT - 1024) throw new WorkspaceInputError("The saved request is too large.");
   return result;
 }
@@ -227,6 +280,7 @@ export function editorValues(draft: SavedDraft) {
     headers: draft.config.headers.map((row, id) => ({ ...row, id })),
     queries: draft.config.queries.map((row, id) => ({ ...row, id })),
     bodyText: draft.config.bodyText ?? (draft.config.body === undefined ? "" : JSON.stringify(draft.config.body, null, 2)),
+    ...(draft.config.advanced && { advanced: draft.config.advanced }),
     auth: { username: "", value: "", name: "", location: "header" as const, ...draft.config.auth },
   };
 }

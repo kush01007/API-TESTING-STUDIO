@@ -60,6 +60,10 @@ export function preparePlaygroundTests(config: unknown, bindings?: VariableBindi
 
   const baseRequest = resolvePlaygroundRequest(config.request, bindings);
   if (!baseRequest.ok) return baseRequest;
+  const payload = baseRequest.value.payload;
+  if (payload?.kind === "binary" || (payload?.kind === "multipart" && payload.parts.some((part) => "file" in part))) {
+    return invalid("File content cannot be reused in generated suites. Use Send or standalone response assertions for uploads.");
+  }
   const authRules = validateAuthRules(config.authRules, baseRequest.value.auth, bindings);
   if (!authRules.ok) return authRules;
   const { successStatus, fields } = config;
@@ -70,6 +74,7 @@ export function preparePlaygroundTests(config: unknown, bindings?: VariableBindi
     return invalid("Sample response status assertions must match the expected success status.");
   }
   if (!Array.isArray(fields)) return invalid("Field settings must be a JSON array.");
+  if (payload && fields.length) return invalid("Field mutation rules require a JSON request body. Other formats support the unmodified sample and authentication scenarios.");
   if (fields.length >= MAX_PLAYGROUND_TESTS) {
     return invalid(`Supply at most ${MAX_PLAYGROUND_TESTS - 1} field rule sets.`);
   }

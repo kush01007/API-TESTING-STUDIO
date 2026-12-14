@@ -69,7 +69,12 @@ function createResolver(variables: ReadonlyMap<string, JsonValue>, options: Omit
     const queryStart = template.indexOf("?");
     const address = queryStart < 0 ? template : template.slice(0, queryStart);
     const parts = /^((?:https?:\/\/|\{\{[^{}]+\}\})[^/]*)(\/.*)$/i.exec(address);
-    return (parts ? text(parts[1], false, true) + text(parts[2], true, true) : text(address, false, true)) +
+    const path = parts?.[2].split("/").map((segment) => {
+      const resolved = text(segment, true, true);
+      if (resolved !== segment && /^(?:\.|%2e){1,2}$/i.test(resolved)) throw new Error("A path variable cannot resolve to a dot segment.");
+      return resolved;
+    }).join("/");
+    return (parts ? text(parts[1], false, true) + (path ?? "") : text(address, false, true)) +
       (queryStart < 0 ? "" : text(template.slice(queryStart), true, true));
   }
 
@@ -113,6 +118,14 @@ export function resolveRequest(request: HttpRequest, variables: ReadonlyMap<stri
   return {
     ...request, url: url(request.url),
     body: request.body === undefined ? undefined : body(request.body),
+    cookies: request.cookies?.map(({ key, value }) => ({ key, value: text(value) })),
+    payload: request.payload && (() => {
+      const payload = request.payload;
+      if (payload.kind === "binary") return payload;
+      if (payload.kind === "multipart") return { ...payload, parts: payload.parts.map((part) => "file" in part ? part : { ...part, value: text(part.value) }) };
+      if (payload.kind === "form") return { ...payload, fields: payload.fields.map((field) => ({ ...field, value: text(field.value) })) };
+      return { ...payload, text: text(payload.text) };
+    })(),
     headers: request.headers && Object.fromEntries(Object.entries(request.headers).map(([name, value]) => {
       if (name.includes("{{")) throw new Error("Use variables in header values rather than names.");
       return [name, text(value)];

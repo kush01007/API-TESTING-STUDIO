@@ -16,6 +16,15 @@ export function evaluateAssertions(
   assertions: readonly AssertionDefinition[],
 ): AssertionEvaluation {
   const results = assertions.map((assertion): AssertionResult => {
+    const structured = assertion.type === "schema" || assertion.type === "required-field" ||
+      (assertion.type === "body" || assertion.type === "type") && Boolean(assertion.path?.length);
+    if ((response.capture?.binary || response.capture?.complete === false) && assertion.type !== "status" && assertion.type !== "response-time" ||
+      (response.bodyFormat === "text" && structured)) {
+      return { type: assertion.type, passed: false, expected: null, actual: undefined,
+        message: structured && response.bodyFormat === "text" && !response.capture?.binary && response.capture?.complete !== false
+          ? "This assertion needs a JSON response. Only whole-body and type checks are available for text."
+          : "Body assertions require a complete text or JSON response." };
+    }
     switch (assertion.type) {
       case "status":
         return { type: "status", ...assertStatus(assertion.expected, response.statusCode) };

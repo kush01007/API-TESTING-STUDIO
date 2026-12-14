@@ -12,22 +12,26 @@ import type { RequestTool } from "./request-tools";
 import { ActionMenu } from "./action-menu";
 import { ActionButton, InlineName, type NameEditor } from "./controls";
 import { RequestPanels, type EditorIssue, type PanelLayout } from "./request-panels";
+import { RequestInspector } from "./request-inspector";
 import type { UtilityTab } from "./request-utility";
 import { currentSaveFailure, isDirty, type RequestSection, type RequestTab, type ResponseSection } from "./request-tabs";
 
-export function RequestEditor({ tab, issue: editorIssue, update, naming, rename, save, saveAll, saveAllReason, send, cancel, busy, saving, readOnly, writeInProgress, canEdit, environments,
-  stale, split, setSplit, layout, setLayout, view, navigate, addToChain, selectRequest, selectResponse, setResponsePretty, setUtility }: {
+export function RequestEditor({ tab, workspaceId, development, issue: editorIssue, update, naming, rename, save, saveAll, saveAllReason, send, cancel, busy, saving, readOnly, writeInProgress, canEdit, environments,
+  stale, split, setSplit, layout, setLayout, view, navigate, addToChain, selectRequest, selectResponse, setResponsePretty, setResponseSearch, setUtility }: {
   tab: RequestTab; issue?: EditorIssue; update: (patch: Partial<RequestDraft>) => void; naming: NameEditor | null;
+  workspaceId?: string; development: boolean;
   rename: () => void; save: (copy?: boolean) => void; saveAll: () => void; saveAllReason?: string; send: () => void; cancel: () => void;
   busy: boolean; saving: boolean; readOnly: boolean; writeInProgress: boolean; canEdit: boolean;
   environments: ReturnType<typeof useProjectEnvironments>; stale: boolean; split: number; setSplit: (value: number) => void;
   selectRequest: (section: RequestSection) => void; selectResponse: (section: ResponseSection) => void;
   setResponsePretty: (pretty: boolean) => void;
+  setResponseSearch: (search: string) => void;
   layout: PanelLayout; setLayout: (value: PanelLayout) => void; view: RequestTool;
   navigate: (section: WorkspaceSection) => void; addToChain: () => void;
   setUtility: (tab: UtilityTab | null) => void;
 }) {
   const [timeoutOpen, setTimeoutOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const { draft } = tab;
   const readonly = !canEdit || readOnly;
   const dirty = isDirty(tab);
@@ -36,7 +40,7 @@ export function RequestEditor({ tab, issue: editorIssue, update, naming, rename,
   const saveState = !canEdit ? undefined : saving ? "saving" : saveFailure ? "failed" : dirty ? "unsaved" : tab.savedId ? "saved" : undefined;
   const saveLabel = saveState ? { saving: "Saving…", failed: "Save failed", unsaved: "Unsaved", saved: "Saved" }[saveState] : undefined;
   const field = issue?.field;
-  const fieldInPanel = field === "headers" || field === "params" || field === "body" || field === "auth";
+  const fieldInPanel = field === "headers" || field === "params" || field === "body" || field === "auth" || field === "path" || field === "cookies";
   const selectedSection = tab.requestSection ?? ((draft.method !== "GET" && draft.method !== "HEAD" && draft.bodyText) ? "body" : "headers");
   const hiddenFieldIssue = fieldInPanel && (view !== "request" || layout === "request-collapsed" || layout === "response-max" || selectedSection !== field || (field === "body" && (draft.method === "GET" || draft.method === "HEAD")));
   const roleReason = canEdit ? undefined : "An editor role is required.";
@@ -74,6 +78,9 @@ export function RequestEditor({ tab, issue: editorIssue, update, naming, rename,
             <span className="sr-only">{saveLabel}</span>
           </span>
           <ActionMenu label="Request options" actions={[
+            { label: "Inspect resolved request", disabled: !development || !canEdit || !environments.runnable,
+              reason: !development ? "Request preparation is available in the local sandbox." : !canEdit ? "An editor role is required." : undefined,
+              run: () => setInspectorOpen(true) },
             ...(canEdit ? [{ label: "Rename request", disabled: writeInProgress || Boolean(naming), reason: writeInProgress ? "A workspace change is already in progress."
               : naming ? "Confirm the current request name first." : undefined, run: rename }] : []),
             ...(tab.savedId && canEdit ? [{ label: "Save as", disabled: writeInProgress || Boolean(naming), run: () => save(true) }] : []),
@@ -118,9 +125,12 @@ export function RequestEditor({ tab, issue: editorIssue, update, naming, rename,
     <div className="dp-tool-host" hidden={view !== "request"}>
       <RequestPanels tab={tab} update={update} issue={issue} split={split} setSplit={setSplit} layout={layout} setLayout={setLayout}
         busy={busy} canSend={!sendReason} stale={stale} readonly={readonly} selectRequest={selectRequest} selectResponse={selectResponse}
-        setResponsePretty={setResponsePretty} openUtility={setUtility} />
+        setResponsePretty={setResponsePretty} setResponseSearch={setResponseSearch} openUtility={setUtility} />
     </div>
     {timeoutOpen && <RequestTimeoutDialog timeout={draft.timeout} onClose={() => setTimeoutOpen(false)}
       onSave={(timeout) => { update({ timeout }); setTimeoutOpen(false); }} />}
+    {inspectorOpen && <RequestInspector draft={draft} workspaceId={workspaceId}
+      environment={environments.active && { projectId: tab.projectId, environmentId: environments.active.id, revision: environments.active.updatedAt }}
+      close={() => setInspectorOpen(false)} />}
   </div>;
 }

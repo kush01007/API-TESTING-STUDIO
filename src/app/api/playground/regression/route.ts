@@ -1,6 +1,7 @@
 /** Purpose: Compares a fresh sandbox response with an authorized, unchanged durable baseline. */
 
 import { executeRequest } from "@/engine/executor/requestExecutor";
+import { MAX_EXECUTION_BYTES } from "@/engine/executor/requestPayload";
 import { detectRegression } from "@/engine/regression/regressionDetector";
 import type { HttpResponse } from "@/engine/types/response.types";
 import { withExecution } from "@/features/playground/execution-control";
@@ -14,7 +15,7 @@ import { baselineScope, checkedRegressionOptions } from "@/services/regression-h
 import { inWorkspace, workspaceNotFound } from "@/services/workspace-access";
 
 export async function POST(request: Request) {
-  const input = await readPlaygroundExecution(request);
+  const input = await readPlaygroundExecution(request, MAX_EXECUTION_BYTES);
   if (!input.ok) return playgroundJson({ message: input.message }, input.status);
   const { workspaceId, userId, data, bindings, secretValues } = input.value;
   try {

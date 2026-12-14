@@ -132,7 +132,7 @@ export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessErr
     try {
       if (new TextEncoder().encode(source).length > 128 * 1024) throw new Error("Use a specification no larger than 128 KiB.");
       const response = await fetch("/api/imports/openapi", { method: "POST", headers: studioJsonHeaders,
-        body: JSON.stringify({ source, format: sourceFormat }), signal: current.signal });
+        body: JSON.stringify({ source, format: sourceFormat, advanced: true }), signal: current.signal });
       const data: { operations?: ImportedOperation[]; message?: string } = await response.json();
       if (current.signal.aborted || activeUpload.current !== current) return;
       if (response.status === 401 || response.status === 403) onAccessError?.(response.status);
@@ -217,7 +217,7 @@ export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessErr
         </tbody></table></div> : <Blank title="No specification inspected">Review the specification and validate it to detect HTTP operations.</Blank>}
         {operation && <><div className="dp-tool-section"><h3>Endpoint mapping</h3><p className="dp-help-line"><MethodTag method={operation.method} /> <code className="wrap-anywhere">{operation.path}</code></p>{operation.servers.length > 0 && <Dropdown label="Server URL" value={String(serverIndex)} options={operation.servers.map((label,i) => ({value:String(i),label}))} onChange={(value) => {setServers((current) => ({ ...current, [index]: Number(value) }));setApplied(false);}} />}
           <p>Documented responses: <code>{operation.responseStatuses.join(", ") || "none"}</code>. Review expected statuses in Tests.</p>
-          {operation.bodySource && <p>Body source: {operation.bodySource}</p>}{!server && <p>Set a local sandbox URL after applying the operation.</p>}
+          {operation.contentType && <p>Body format <code>{operation.contentType}</code>{operation.bodySource ? " · " + operation.bodySource : ""}</p>}{!server && <p>Set a local sandbox URL after applying the operation.</p>}
           {server && server !== SANDBOX_ORIGIN && !server.startsWith(SANDBOX_ORIGIN+"/") && <p className="text-warning">Execution is limited to {SANDBOX_ORIGIN}. Review the imported server.</p>}
           {operation.parameters.some((parameter) => parameter.generated) && <p>Some parameters use generated sample values.</p>}
           {operation.warnings.map((warning) => <p className="text-warning" key={warning}>{warning}</p>)}</div>

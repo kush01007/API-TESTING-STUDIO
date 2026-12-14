@@ -1,6 +1,6 @@
 /** Purpose: Validates automation definitions and permits only reusable credential references in saved requests. */
 
-import type { HttpRequest, RequestAuth } from "@/engine/types/request.types";
+import type { FormField, HttpRequest, RequestAuth, WirePayload } from "@/engine/types/request.types";
 import type { TestCase } from "@/engine/types/test.types";
 import { isVariableName } from "@/engine/chaining/variableExtractor";
 import { validVariableTemplate } from "@/engine/chaining/variableResolver";
@@ -10,6 +10,8 @@ import { requestAuthTemplate } from "@/features/playground/playground-server";
 import { SANDBOX_ORIGIN } from "@/features/playground/playground-config";
 import { object, nameOf, savedDraft, sensitiveName, WorkspaceInputError } from "@/features/workspace/workspace-data";
 import { safeCredentialReference } from "@/features/workspace/request-template";
+import { checkedCookies, checkedPayload } from "@/engine/executor/requestPayload";
+import { mapCredentialText } from "@/features/playground/credential-text";
 
 function credential(value: unknown): string {
   if (typeof value !== "string" || !safeCredentialReference.test(value)) {
@@ -35,6 +37,21 @@ export function reusableRequest(value: unknown): HttpRequest {
   try { if (new URL(structuralUrl).origin !== SANDBOX_ORIGIN) throw new Error(); }
   catch { throw new WorkspaceInputError(`Use the local sandbox (${SANDBOX_ORIGIN}) or a sandbox URL variable.`); }
   const headers = Object.entries(request.headers === undefined ? {} : object(request.headers));
+  let payload: WirePayload | undefined = undefined;
+  let cookies: FormField[] | undefined = undefined;
+  try {
+    payload = checkedPayload(request.payload, false);
+    cookies = checkedCookies(request.cookies, false);
+  } catch (error) { throw new WorkspaceInputError(error instanceof Error ? error.message : "Invalid payload."); }
+  for (const cookie of cookies ?? []) if (cookie.value) credential(cookie.value);
+  const sensitive = (name: string) => sensitiveName.test(name) || (auth?.type === "api-key" && name.toLowerCase() === auth.name.toLowerCase());
+  if (payload && "text" in payload) mapCredentialText(payload.text, sensitive, (value) => value ? credential(value) : value);
+  if (payload?.kind === "form" || payload?.kind === "multipart") {
+    for (const item of payload.kind === "form" ? payload.fields : payload.parts) if ("value" in item && item.value) {
+      if (sensitive(item.key)) credential(item.value);
+      mapCredentialText(item.value, sensitive, (value) => value ? credential(value) : value);
+    }
+  }
   const checked = savedDraft({ ...request, config: { headers: headers.map(([key, value]) => ({ key, value })),
     queries: [], body: request.body, auth: auth ?? { type: "none" } } });
   if (checked.config.needsSecrets) credential(undefined);
@@ -42,6 +59,7 @@ export function reusableRequest(value: unknown): HttpRequest {
     method: checked.method, url: checked.url, timeoutMs: checked.timeoutMs, auth,
     headers: Object.fromEntries(checked.config.headers.map(({ key, value }) => [key, value])),
     body: checked.config.body,
+    ...(payload && { payload }), ...(cookies?.length && { cookies }),
   };
 }
 

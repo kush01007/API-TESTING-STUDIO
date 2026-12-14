@@ -17,7 +17,7 @@ export async function POST(request: Request): Promise<Response> {
     return playgroundJson({ message: "OpenAPI files are limited to 128 KiB." }, 413);
   }
   try {
-    return playgroundJson({ operations: importOperations(data.source, data.format) });
+    return playgroundJson({ operations: importOperations(data.source, data.format, data.advanced === true) });
   } catch (error) {
     return playgroundJson({ message: error instanceof Error ? error.message : "The OpenAPI document could not be imported." }, 400);
   }

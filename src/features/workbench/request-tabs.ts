@@ -6,8 +6,8 @@ import type { ImportedOperation } from "@/lib/imports/openApiMapping";
 import { newRequestDraft, type DraftField, type RequestDraft } from "@/features/playground/request-draft";
 import { editorValues, savedRequestContent, type SavedDraft, type SavedRequest } from "@/features/workspace/workspace-data";
 
-export type RequestSection = "headers" | "params" | "path" | "body" | "auth";
-export type ResponseSection = "body" | "headers" | "raw";
+export type RequestSection = "headers" | "params" | "path" | "cookies" | "body" | "auth";
+export type ResponseSection = "body" | "headers" | "cookies" | "raw" | "preview" | "diagnostics";
 
 export type RequestTab = {
   id: string; instance: string; projectId: string; folderId?: string; savedId?: string;
@@ -19,10 +19,16 @@ export type RequestTab = {
   imported?: ImportedOperation;
   requestSection?: RequestSection; responseSection?: ResponseSection;
   responsePretty?: boolean;
+  responseSearch?: string;
   /** In-memory editor state only, discarded with the open tab. */
   bodyEditorSessionRef?: JsonEditorSessionRef;
+  sourceEditorSessions?: Record<"text" | "xml" | "html", JsonEditorSessionRef>;
   reply?: { result: RequestExecutionResult; revision: number; environment: string };
 };
+
+export function editorSessions() {
+  return { bodyEditorSessionRef: { current: null }, sourceEditorSessions: { text: { current: null }, xml: { current: null }, html: { current: null } } };
+}
 
 /** Reorders tab snapshots without changing per-tab request or result state. */
 export function reorderRequestTabs<T extends { id: string }>(tabs: T[], sourceId: string, targetId: string): T[] {
@@ -45,7 +51,7 @@ export function savedTabReferences(value: unknown): { ids: string[]; activeId?: 
 }
 
 export function draftKey({ draft, name }: Pick<RequestTab, "draft" | "name">) {
-  return JSON.stringify([name, draft]);
+  return JSON.stringify([name, draft], (key, value) => key === "base64" ? undefined : value);
 }
 
 export function isDirty(tab: RequestTab) { return tab.baseline !== draftKey(tab); }

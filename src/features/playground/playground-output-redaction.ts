@@ -6,6 +6,8 @@ import { basicCredentials } from "@/engine/executor/requestAuth";
 import type { HttpRequest, JsonValue } from "@/engine/types/request.types";
 import type { HttpResponse } from "@/engine/types/response.types";
 import { secretName } from "./sensitive-fields";
+import { cookiePairs, mapCredentialText } from "./credential-text";
+import { uploadSize } from "@/engine/executor/requestPayload";
 export { isSensitiveName } from "./sensitive-fields";
 
 const mask = "[redacted]";
@@ -20,6 +22,16 @@ export function playgroundRedactor(requests: readonly HttpRequest[], sensitiveVa
     values.add(value);
     values.add(new URLSearchParams({ value }).toString().slice("value=".length));
     try { values.add(encodeURIComponent(value)); } catch { /* URL search parameters handle malformed Unicode. */ }
+  }
+  function collectCookie(value: string, response = false) {
+    const pairs = cookiePairs(value);
+    for (const { value: cookie } of response ? pairs.slice(0, 1) : pairs) {
+      add(cookie);
+      try { add(decodeURIComponent(cookie)); } catch { /* A literal cookie need not be percent encoded. */ }
+    }
+  }
+  function collectText(value: string) {
+    mapCredentialText(value, isSecretName, (secret) => { add(secret); return secret; });
   }
 
   function addValue(input: JsonValue, stringsOnly = false) {
@@ -36,6 +48,7 @@ export function playgroundRedactor(requests: readonly HttpRequest[], sensitiveVa
     const pending = [input];
     while (pending.length > 0) {
       const value = pending.pop();
+      if (typeof value === "string") collectText(value);
       if (value === null || typeof value !== "object") continue;
       for (const [key, child] of Object.entries(value)) {
         // Invalid-type generated cases may contain false or 0. Mask their named
@@ -59,8 +72,10 @@ export function playgroundRedactor(requests: readonly HttpRequest[], sensitiveVa
     }
     if (auth?.type === "api-key") { names.add(auth.name.toLowerCase()); add(auth.value); }
     for (const [name, value] of Object.entries(request.headers ?? {})) {
+      collectText(value);
       if (!isSecretName(name)) continue;
       add(value);
+      if (name.toLowerCase() === "cookie") collectCookie(value);
       const authorization = /^(Bearer|Basic)\s+(.+)$/i.exec(value);
       if (authorization) add(authorization[2]);
       if (authorization?.[1].toLowerCase() === "basic") {
@@ -71,13 +86,28 @@ export function playgroundRedactor(requests: readonly HttpRequest[], sensitiveVa
     }
     for (const [name, value] of new URL(request.url).searchParams) if (isSecretName(name)) add(value);
     if (request.body !== undefined) collectBody(request.body);
+    for (const cookie of request.cookies ?? []) collectCookie(`${cookie.key}=${cookie.value}`);
+    const payload = request.payload;
+    if (payload && "text" in payload) collectText(payload.text);
+    if (payload?.kind === "form" || payload?.kind === "multipart") {
+      for (const row of payload.kind === "form" ? payload.fields : payload.parts) {
+        if ("value" in row) {
+          if (isSecretName(row.key)) add(row.value);
+          collectText(row.value);
+        }
+      }
+    }
   }
   for (const captured of capturedResponses) {
     collectBody(captured.body);
-    for (const [name, value] of captured.headers) if (isSecretName(name)) {
-      add(value);
-      const authorization = /^(Bearer|Basic)\s+(.+)$/i.exec(value);
-      if (authorization) add(authorization[2]);
+    for (const [name, value] of captured.headers) {
+      collectText(value);
+      if (isSecretName(name)) {
+        add(value);
+        if (name.toLowerCase() === "set-cookie") collectCookie(value, true);
+        const authorization = /^(Bearer|Basic)\s+(.+)$/i.exec(value);
+        if (authorization) add(authorization[2]);
+      }
     }
   }
 
@@ -86,7 +116,7 @@ export function playgroundRedactor(requests: readonly HttpRequest[], sensitiveVa
   const text = (value: string) => pattern ? value.replace(pattern, mask) : value;
 
   function body(value: JsonValue): JsonValue {
-    if (typeof value === "string") return text(value);
+    if (typeof value === "string") return mapCredentialText(text(value), isSecretName, () => mask);
     if (Array.isArray(value)) return value.map(body);
     if (value !== null && typeof value === "object") {
       return Object.fromEntries(Object.entries(value).map(([name, child]) => [text(name), isSecretName(name) && child !== "" && child !== null ? mask : body(child)]));
@@ -97,15 +127,37 @@ export function playgroundRedactor(requests: readonly HttpRequest[], sensitiveVa
   function preview(request: HttpRequest): HttpRequest {
     const url = new URL(request.url);
     for (const name of [...url.searchParams.keys()]) if (isSecretName(name)) url.searchParams.set(name, mask);
+    const payload = request.payload;
+    const file = (upload: { base64: string; mediaType: string; name: string }) =>
+      ({ bytes: uploadSize(upload), mediaType: text(upload.mediaType), name: text(upload.name), content: "File contents omitted" });
+    const publicPayload: JsonValue | undefined = !payload ? undefined : "text" in payload ? body(payload.text)
+      : payload.kind === "binary" ? file(payload.file)
+      : (payload.kind === "form" ? payload.fields : payload.parts).map((row): JsonValue => {
+        if ("file" in row) return { name: text(row.key), file: file(row.file) };
+        return { name: text(row.key), value: isSecretName(row.key) ? mask : body(row.value) };
+      });
     return {
       url: text(url.href), method: request.method, timeoutMs: request.timeoutMs,
-      headers: Object.fromEntries(Object.entries(request.headers ?? {}).map(([name, value]) => [text(name), isSecretName(name) ? mask : text(value)])),
-      body: request.body === undefined ? undefined : body(request.body),
+      headers: Object.fromEntries(Object.entries(request.headers ?? {}).map(([name, value]) => [text(name), isSecretName(name) ? mask : text(mapCredentialText(value, isSecretName, () => mask))])),
+      body: request.body === undefined ? publicPayload : body(request.body),
+      ...(request.cookies?.length && { cookies: request.cookies.map(({ key }) => ({ key: text(key), value: mask })) }),
     };
   }
 
   function response(captured: HttpResponse): HttpResponse {
-    return { ...captured, headers: captured.headers.map(([name, value]) => [text(name), isSecretName(name) ? mask : text(value)]), body: body(captured.body) };
+    const cookies = captured.headers.flatMap(([name, value]) => {
+      if (name.toLowerCase() !== "set-cookie") return [];
+      const start = cookiePairs(value)[0];
+      if (!start) return [];
+      const attributes = value.split(";").slice(1).flatMap((entry) => {
+        const attribute = entry.trim();
+        return /^(?:httponly|secure|partitioned|samesite=(?:lax|strict|none)|max-age=-?\d{1,12})$/i.test(attribute) ? [attribute] : [];
+      });
+      return [{ name: text(start.key), attributes: attributes.map(text) }];
+    });
+    return { ...captured, headers: captured.headers.map(([name, value]) => [text(name), isSecretName(name) ? mask : text(mapCredentialText(value, isSecretName, () => mask))]),
+      body: body(captured.body), ...(captured.capture && { capture: { ...captured.capture, mediaType: text(captured.capture.mediaType) } }),
+      ...(cookies.length && { cookies }) };
   }
 
   return { text, body, preview, response };

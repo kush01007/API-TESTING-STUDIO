@@ -3,6 +3,7 @@
  */
 
 import { runWorkflow } from "@/engine/chaining/workflowRunner";
+import { MAX_EXECUTION_BYTES } from "@/engine/executor/requestPayload";
 import { isObject, playgroundJson, readPlaygroundExecution, validatePlaygroundRequest } from "@/features/playground/playground-server";
 import { publicWorkflowResult, validateWorkflow } from "@/features/playground/playground-workflow-server";
 import { withExecution } from "@/features/playground/execution-control";
@@ -10,7 +11,7 @@ import { recordAutomationRun, savedExecution } from "@/services/automation-runs"
 import { WorkspaceInputError } from "@/features/workspace/workspace-data";
 
 export async function POST(request: Request): Promise<Response> {
-  const input = await readPlaygroundExecution(request, 32 * 1024);
+  const input = await readPlaygroundExecution(request, MAX_EXECUTION_BYTES);
   if (!input.ok) return playgroundJson({ message: input.message }, input.status);
 
   try {

@@ -31,6 +31,7 @@ const MAX_DEPTH = 32;
 const MAX_NODES = 5000;
 
 export function validateRegressionSnapshot(response: HttpResponse): void {
+  if (response.capture?.binary || response.capture?.complete === false) throw new Error("Regression snapshots need a complete text or JSON response.");
   let nodes = 0;
   let characters = 0;
   const encoder = new TextEncoder();

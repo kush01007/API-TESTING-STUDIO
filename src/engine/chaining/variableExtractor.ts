@@ -26,7 +26,8 @@ export function extractVariable(response: HttpResponse, extraction: VariableExtr
       throw new Error(`Invalid body extraction path for variable ${name}.`);
     }
     const mediaType = response.headers.find(([key]) => key.toLowerCase() === "content-type")?.[1].split(";", 1)[0].trim().toLowerCase();
-    if (response.bodyFormat === "text" || (response.bodyFormat === undefined && mediaType !== "application/json" && !mediaType?.endsWith("+json"))) {
+    if (response.capture?.binary || response.capture?.complete === false ||
+        response.bodyFormat === "text" || (response.bodyFormat === undefined && mediaType !== "application/json" && !mediaType?.endsWith("+json"))) {
       throw new Error(`Variable ${name} needs a JSON response body.`);
     }
     value = readBodyField(response.body, parts.map((part) => /^(0|[1-9]\d*)$/.test(part) ? Number(part) : part));

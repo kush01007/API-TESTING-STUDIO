@@ -5,6 +5,7 @@
 import { extractVariable } from "@/engine/chaining/variableExtractor";
 import { variableNames } from "@/engine/chaining/variableResolver";
 import type { HttpRequest, JsonValue } from "@/engine/types/request.types";
+import { checkedCookies, checkedPayload } from "@/engine/executor/requestPayload";
 import { MAX_WORKFLOW_STEPS, MAX_WORKFLOW_TIMEOUT_MS, type WorkflowConfig, type WorkflowResult, type WorkflowStep } from "@/engine/types/workflow.types";
 import { checkPlaygroundAssertions } from "./playground-assertion-server";
 import { HTTP_METHODS, SANDBOX_ORIGIN } from "./playground-config";
@@ -50,14 +51,19 @@ export function validateWorkflow(value: unknown): Validation<WorkflowConfig> {
     }
     const extract = (step.extract as WorkflowStep["extract"])?.map(({ name, path, sensitive }) => ({ name, path, sensitive }));
     ids.add(step.id);
-    steps.push({ id: step.id, name: step.name, request: { url, method, auth, body: body as JsonValue | undefined,
-      timeoutMs: timeoutMs as number | undefined, headers: headers as HttpRequest["headers"] },
-    assertions: assertions.value, extract, ...(step.continueOnFailure ? { continueOnFailure: true } : {}) });
+    try {
+      const payload = checkedPayload(step.request.payload);
+      const cookies = checkedCookies(step.request.cookies, false);
+      steps.push({ id: step.id, name: step.name, request: { url, method, auth, body: body as JsonValue | undefined,
+        timeoutMs: timeoutMs as number | undefined, headers: headers as HttpRequest["headers"], ...(payload && { payload }), ...(cookies && { cookies }) },
+      assertions: assertions.value, extract, ...(step.continueOnFailure ? { continueOnFailure: true } : {}) });
+    } catch (error) { return invalid(`${label} ${error instanceof Error ? error.message : "Invalid request payload."}`); }
   }
   // Guard credentials before execution, not only in public-result redaction.
   // Ordinary header variables (for example, a product ID) may also be used in URLs.
   const credentialVariables = new Set(steps.flatMap((step) => [
     ...Object.values(step.request.auth ?? {}),
+    ...(step.request.cookies ?? []).map(({ value }) => value),
     ...Object.entries(step.request.headers ?? {}).filter(([name]) => isSensitiveName(name)).map(([, value]) => value),
   ].flatMap(variableNames)));
   const guardedSteps = steps.map((step) => ({ ...step, extract: step.extract?.map((rule) => ({ ...rule,
@@ -72,7 +78,7 @@ export function publicWorkflowResult(config: WorkflowConfig, result: WorkflowRes
   const sensitiveVariables = new Set<string>();
   for (const step of config.steps) {
     // A variable used in any credential or header is treated as secret even when that step is skipped.
-    for (const template of [...Object.values(step.request.auth ?? {}), ...Object.values(step.request.headers ?? {})]) {
+    for (const template of [...Object.values(step.request.auth ?? {}), ...Object.values(step.request.headers ?? {}), ...(step.request.cookies ?? []).map(({ value }) => value)]) {
       for (const name of variableNames(template)) sensitiveVariables.add(name);
     }
   }
@@ -102,7 +108,7 @@ export function publicWorkflowResult(config: WorkflowConfig, result: WorkflowRes
     }
   }
 
-  const redact = playgroundRedactor(requests, sensitiveValues);
+  const redact = playgroundRedactor(requests, sensitiveValues, result.steps.flatMap(({ response }) => response ? [response] : []));
   return { ...result, steps: result.steps.map((step) => ({
     ...step,
     id: redact.text(step.id), name: redact.text(step.name), message: step.message && redact.text(step.message),

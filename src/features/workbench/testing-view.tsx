@@ -10,6 +10,7 @@ import type { EnvironmentScope } from "@/features/workspace/environment-data";
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronRight, FlaskConical, Play, WandSparkles } from "lucide-react";
 import type { HttpRequest, JsonValue, RequestAuth } from "@/engine/types/request.types";
+import { checkedPayload } from "@/engine/executor/requestPayload";
 import type { SuiteResult, TestResult } from "@/engine/types/result.types";
 import type { TestCase } from "@/engine/types/test.types";
 import type { ImportedOperation } from "@/lib/imports/openApiMapping";
@@ -21,6 +22,7 @@ import { AssertionEditor, AssertionResults, buildResponseAssertions, type Assert
 import { AutomationLibrary, type SavedItem } from "./automation-library";
 import { RequestJsonEditor } from "./request-code-editor";
 import { Dialog } from "./controls";
+import type { BodyMode } from "@/features/workspace/advanced-draft";
 import { parseJson } from "@/features/playground/workspace-code";
 
 type TestPreview = Omit<TestCase, "assertions"> & {
@@ -86,9 +88,10 @@ function formatBody(body: JsonValue | undefined): string {
   return body === undefined || body === "" ? "Empty body" : typeof body === "string" ? body : JSON.stringify(body, null, 2);
 }
 
-export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrationDefaults, imported, auth, workspaceId, projectId, requestId, readOnly = false, environment, environmentReady = true, onAccessError }: {
+export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, requestKey, registrationDefaults, imported, auth, workspaceId, projectId, requestId, readOnly = false, environment, environmentReady = true, onAccessError }: {
   buildRequest: () => HttpRequest;
   bodyText: string;
+  bodyMode?: BodyMode;
   requestKey: string;
   registrationDefaults: boolean;
   imported?: ImportedOperation;
@@ -292,7 +295,9 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
           try {
             const existing = parseJson(editDefinition) as unknown as { generation?: unknown; cases?: unknown[] };
             if (!Array.isArray(existing.cases)) throw new Error("Use a cases array.");
-            const entry = { name: `Manual case ${existing.cases.length + 1}`, request: buildRequest(), assertions: [{ type: "status", expected: 200 }] };
+            const request = buildRequest();
+            checkedPayload(request.payload, false);
+            const entry = { name: `Manual case ${existing.cases.length + 1}`, request, assertions: [{ type: "status", expected: 200 }] };
             setEditDefinition(JSON.stringify({ ...existing, cases: [...existing.cases, entry] }, null, 2));
           } catch (error) { setDefinitionError(error instanceof Error ? error.message : "Could not add a manual case."); }
         }}>Add case from request</Button>
@@ -313,20 +318,23 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
         <div className="dp-pane-body dp-test-rules">
     {statusesMissing && <p className="mt-1 text-warning">Enter valid expected HTTP statuses (100–599) before generating tests.</p>}
 
-    <fieldset className="dp-config-form" disabled={pending !== null}>
+    <fieldset className="dp-test-config" disabled={pending !== null}>
+      <div className="dp-test-rule-basics">
       <label className="dp-check"><input type="checkbox" checked={includeNegative} onChange={(event) => setIncludeNegative(event.target.checked)} />Include negative cases</label>
-      <label className="dp-field">Expected success status
+      <label className="dp-test-status">Expected success status
         <input className="studio-control w-20 font-mono" type="number" min="100" max="599" value={successStatus} onChange={(event) => setSuccessStatus(event.target.value)} />
       </label>
+      </div>
       {auth && <AuthTestsEditor auth={auth} draft={authDraft} onChange={(draft) => setAuthScenarios({ key: authKey, draft })} />}
 
-      {fields.length === 0 && <p className="text-secondary">Enter a JSON object in the request body to configure field rules.</p>}
-      {fields.length > 0 && <div className="dp-tool-section">
+      {fields.length === 0 && <p className="text-secondary">{bodyMode === "json"
+        ? "Enter a JSON object in the request body to configure field rules."
+        : "Field mutations require JSON. Other formats can generate the original sample and authentication cases. For file uploads, use Send or standalone assertions."}</p>}
+      {fields.length > 0 && <div className="dp-test-rule-fields">
         {fields.map(({ field, type, draft }) => <details key={field} role="group" aria-label={`Rules for ${field}`}>
           <summary className="dp-text-button">{field || '""'} · {type} · Configure rules</summary>
           <div className="min-w-0">
-            <p className="mb-2 font-mono font-semibold wrap-anywhere">{field || '""'} <span className="text-xs font-normal text-muted">{type}</span></p>
-            <div className="flex flex-wrap gap-x-3 gap-y-2 text-xs text-secondary">
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-secondary">
               <label className="dp-check"><input type="checkbox" className="studio-check" checked={draft.required ?? false} onChange={(event) => editField(field, draft, { required: event.target.checked })} />Required</label>
               {(type === "string" || type === "array" || type === "object") && <label className="dp-check"><input type="checkbox" className="studio-check" checked={draft.nonEmpty ?? false} onChange={(event) => editField(field, draft, { nonEmpty: event.target.checked })} />Non-empty</label>}
               {type === "string" && <label className="dp-check"><input type="checkbox" className="studio-check" checked={draft.email ?? false} onChange={(event) => editField(field, draft, { email: event.target.checked })} />Email format</label>}
@@ -348,7 +356,7 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
       </div>}
     </fieldset>
 
-    <div className="mt-3 flex flex-wrap items-center gap-2">
+    <div className="dp-actions">
       <Button variant="primary" disabled={pending !== null || statusesMissing || !environmentReady} onClick={generate}><FlaskConical size={15} aria-hidden="true" />{pending?.action === "generate" ? "Generating…" : "Generate Tests"}</Button>
       <Button disabled={!currentTests || pending !== null || readOnly || !environmentReady} onClick={() => run()}><Play size={14} aria-hidden="true" />{pending?.action === "run" && pending.testId === undefined ? "Running suite…" : "Run All Tests"}</Button>
       {pending?.action === "run" && <Button onClick={() => void execution.current?.cancel()}>Cancel tests</Button>}
@@ -357,13 +365,11 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
       {readOnly && <span className="text-secondary">An editor role is required to run tests.</span>}
       {generation && !currentTests && <span role="status" className="text-warning">Outdated tests. Generate fresh cases to run them.</span>}
     </div>
-    {error?.key === key && <p role="alert" className="mt-3 rounded-md bg-negative-bg p-2 wrap-anywhere text-negative">{error.message}</p>}
+    {error?.key === key && <p role="alert" className="rounded-md bg-negative-bg p-2 wrap-anywhere text-negative">{error.message}</p>}
+        <div className="dp-pane-toolbar dp-test-case-heading"><h3 ref={generatedHeading} tabIndex={-1}><FlaskConical size={15} /> Test cases <span className="dp-count">{generation?.tests.length ?? 0}</span></h3></div>
     {!currentTests && !pending && !generation && error?.key !== key && <EmptyState compact title="No generated tests yet">
       Generate tests to review sample requests and their expected statuses before running the suite.
     </EmptyState>}
-
-
-        <div className="dp-pane-toolbar"><h3 ref={generatedHeading} tabIndex={-1}><FlaskConical size={15} /> Test cases <span className="dp-count">{generation?.tests.length ?? 0}</span></h3></div>
         {lastRun && <p className="dp-result-notice" role="status">{!currentTests || staleEvidence ? "Outdated · " : ""}Last execution · Total {lastRun.summary.total} · {lastRun.summary.passed} passed · {lastRun.summary.failed} failed · {lastRun.summary.errors} errors
           {Boolean(lastRun.summary.cancelled) && ` · ${lastRun.summary.cancelled} cancelled`}{Boolean(lastRun.summary.skipped) && ` · ${lastRun.summary.skipped} skipped`} · {lastRun.summary.durationMs.toFixed(1)} ms</p>}
         {generation && <div className="dp-table-wrap"><table className="dp-table"><thead><tr><th>Case</th><th>Type</th><th>Expected</th><th>Actual</th><th>Result</th><th>Actions</th></tr></thead><tbody>
@@ -394,7 +400,7 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
               <p className="mb-2 wrap-anywhere font-mono text-xs text-secondary">{test.request.method} {test.request.url}
                 {test.request.timeoutMs !== undefined && ` · Timeout ${test.request.timeoutMs} ms`}</p>
               <div className="grid min-w-0 gap-3 lg:grid-cols-2">
-                <div className="min-w-0"><h5 className="mb-1 text-xs font-medium">Generated request body</h5><CodeViewer className="max-h-56" text={test.request.body === undefined ? "Empty body" : JSON.stringify(test.request.body, null, 2)} json={test.request.body !== undefined} /></div>
+                <div className="min-w-0"><h5 className="mb-1 text-xs font-medium">Request body</h5><CodeViewer className="max-h-56" text={test.request.body === undefined ? "Empty body" : typeof test.request.body === "string" ? test.request.body : JSON.stringify(test.request.body, null, 2)} json={test.request.body !== undefined && typeof test.request.body !== "string"} /></div>
                 {result?.response && <div className="min-w-0"><h5 className="mb-1 text-xs font-medium">Captured response body</h5><CodeViewer className="max-h-56" text={result.response.bodyFormat === "json" ? JSON.stringify(result.response.body, null, 2) : formatBody(result.response.body)} json={result.response.bodyFormat === "json"} /></div>}
               </div>
               {test.request.headers && Object.keys(test.request.headers).length > 0 &&
@@ -404,7 +410,7 @@ export function PlaygroundTests({ buildRequest, bodyText, requestKey, registrati
               </ResultDetails> : null}
             </div></details></>;
           })() : <EmptyState compact title="Select a test case">Generate cases to inspect requests and execution evidence.</EmptyState>}</div>
-          <div hidden={inspector !== "assertions"}>
+          <div className="dp-test-assertions" hidden={inspector !== "assertions"}>
       <h2 id={`${id}-assertions`} className="studio-section-title">Response Assertions</h2>
       <p className="text-secondary">Check the current request against expectations you define. This run keeps the request as configured.</p>
       <AssertionEditor drafts={responseDrafts} onChange={setResponseDrafts} limit={MAX_PLAYGROUND_ASSERTIONS} disabled={pending !== null} />

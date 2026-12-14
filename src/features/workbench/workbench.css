@@ -410,6 +410,26 @@
 .dp-pair-editor td { padding-block: 3px; }
 .dp-pair-editor td:last-child { width: 1%; }
 .dp-pair-editor input { width: 100%; font: 12px var(--dp-mono); }
+.dp-parameter-table { min-width: 285px; }
+.dp-parameter-table td:first-child, .dp-parameter-table th:first-child { width: 1%; text-align: center; }
+.dp-pair-editor input[type="checkbox"] { width: auto; accent-color: var(--studio-accent); }
+.dp-parameter-table tr[data-disabled] td:not(:first-child) { opacity: .65; }
+.dp-multipart-row { display: grid; grid-template-columns: auto minmax(70px, 1fr) minmax(115px, 1.5fr) auto; align-items: start; gap: 6px; }
+.dp-multipart-row > input[type="checkbox"] { align-self: center; }
+.dp-file-picker { display: grid; gap: 5px; min-width: 0; }
+.dp-file-picker input { width: 100%; min-width: 0; padding-block: 3px; }
+.dp-safe-preview, .dp-inspection-content, .dp-diagnostics { padding: 10px 12px; min-width: 0; }
+.dp-safe-preview iframe { display: block; width: 100%; min-height: 180px; border: 1px solid var(--studio-line); border-radius: 4px; }
+.dp-safe-preview img { display: block; inline-size: 32px; block-size: 32px; image-rendering: pixelated; }
+.dp-inspection-content { display: grid; gap: 8px; }
+.dp-inspection-content dd, .dp-diagnostics dd { overflow-wrap: anywhere; }
+.dp-diagnostics details { margin-top: 8px; }
+.dp-response-tabs [role="tablist"] { flex-wrap: nowrap; min-width: 0; overflow-x: auto; }
+@media (max-width: 480px) {
+  .dp-multipart-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .dp-multipart-row > :nth-child(3) { grid-column: 2; grid-row: 2; }
+  .dp-multipart-row > :last-child { grid-column: 3; grid-row: 1; }
+}
 .dp-config-form { display: grid; align-content: start; gap: 9px; }
 .dp-config-form > .dp-field { max-width: 240px; }
 .dp-config-form p { color: var(--studio-muted); }
@@ -731,7 +751,18 @@
 .dp-settings-detail h3 { color: var(--studio-ink); font-size: 14px; font-weight: 650; }
 .dp-tool-wrap { width: 100%; min-width: 0; display: flex; flex-direction: column; padding: 0 12px 14px; gap: 10px; }
 .dp-tool-heading { background: transparent; padding-inline: 0; }
-.dp-test-rules > .dp-check { min-height: 25px; }
+.dp-test-grid .dp-pane-body { padding: 10px 12px; gap: 9px; }
+.dp-test-config, .dp-regression-config { display: grid; min-width: 0; gap: 8px; }
+.dp-test-rule-basics, .dp-test-status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.dp-test-rule-basics { gap: 5px 16px; }
+.dp-test-rule-fields { display: grid; gap: 4px; }
+.dp-test-rule-fields details > :not(summary) { margin-inline: 8px; }
+.dp-test-rule-fields details[open] { padding-bottom: 7px; }
+.dp-test-case-heading { border-top: 1px solid var(--studio-line); padding-top: 8px; }
+.dp-test-assertions:not([hidden]) { display: grid; gap: 7px; justify-items: start; }
+.dp-test-assertions > * { min-width: 0; max-width: 100%; }
+.dp-test-assertions > :has(textarea,select,input:not([type=checkbox])) { width: 100%; }
+.dp-regression-results-toolbar { padding: 8px 12px 0; }
 .dp-test-rules .dp-table { min-width: 390px; }
 .dp-tool-wrap .dp-workpane { min-height: 175px; }
 .dp-metadata { display: grid; gap: 0; }
@@ -782,6 +813,7 @@
   .dp-request-tabs > [role="tablist"] { overflow-x: auto; }
   .dp-actions { flex-wrap: wrap; }
   .dp-explorer-head .dp-actions { flex-wrap: nowrap; }
+  .dp-regression-filters .dp-config-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* The authenticated shell retains mounted tool panes so request editors keep undo and cursor state. */
@@ -822,9 +854,8 @@
 .dp-tool-wrap .dp-pane-heading h2, .dp-integrated-workflow .dp-pane-heading h2 { overflow-wrap: anywhere; }
 .dp-test-rules details > summary { list-style-position: inside; padding: 6px 8px; border: 1px solid var(--studio-line); border-radius: 4px; background: var(--studio-panel); overflow-wrap: anywhere; cursor: pointer; }
 .dp-test-rules details > summary:hover { background: var(--studio-hover); }
-.dp-test-rules details[open] > summary { margin-bottom: 8px; }
-.dp-test-rules details + details { margin-top: 5px; }
-.dp-test-rules details > .dp-config-grid { margin-top: 8px; }
+.dp-test-rules details[open] > summary { margin-bottom: 5px; }
+.dp-test-rules details > .dp-config-grid { margin-top: 5px; }
 .dp-test-grid .dp-table-wrap { max-width: 100%; }
 .dp-test-grid .dp-table td:first-child { overflow-wrap: anywhere; white-space: normal; }
 .dp-test-grid .dp-metadata dd { min-width: 0; overflow-wrap: anywhere; }

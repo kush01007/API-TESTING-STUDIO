@@ -4,6 +4,27 @@
 
 import type { JsonValue } from "./request.types";
 
+export type RequestInspection = {
+  url: string;
+  method: string;
+  headers: [string, string][];
+  cookies?: string[];
+  authentication: string;
+  requestBytes: number;
+  timeoutMs: number;
+  body?: JsonValue;
+  variables?: { name: string; state: "resolved" | "secret" | "missing" | "disabled" }[];
+};
+
+export type ResponseCapture = {
+  mediaType: string;
+  bytes: number;
+  complete: boolean;
+  binary: boolean;
+  withheld?: boolean;
+  raster?: "sandbox-pixel";
+};
+
 export interface HttpResponse {
   kind: "response";
   statusCode: number;
@@ -12,6 +33,10 @@ export interface HttpResponse {
   bodyFormat?: "json" | "text";
   durationMs: number;
   captureReceipt?: string;
+  requestBytes?: number;
+  capture?: ResponseCapture;
+  cookies?: { name: string; attributes: string[] }[];
+  executed?: RequestInspection;
 }
 
 export type RequestExecutionResult =
@@ -20,4 +45,6 @@ export type RequestExecutionResult =
       kind: "timeout" | "network-error" | "invalid-request" | "cancelled";
       message: string;
       durationMs: number;
+      requestBytes?: number;
+      executed?: RequestInspection;
     };

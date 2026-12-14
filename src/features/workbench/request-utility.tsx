@@ -32,7 +32,10 @@ export function RequestUtilityPanel({ tab, select, environment, environmentError
         <Button variant="quiet" onClick={showTests}>Open Tests <ArrowUpRight size={13} /></Button>
       </p>}
       {tab === "variables" && <VariableReferences environment={environment} error={environmentError} insert={insert}
-        templates={[draft.url, draft.bodyText, ...draft.headers.map(({ value }) => value), ...draft.queries.map(({ value }) => value), draft.auth.username, draft.auth.value]} />}
+        templates={[draft.url, draft.bodyText, ...Object.values(draft.advanced?.text ?? {}),
+          ...[...draft.headers, ...draft.queries, ...draft.advanced?.path ?? [], ...draft.advanced?.cookies ?? [], ...draft.advanced?.form ?? []].map(({ value }) => value),
+          ...(draft.advanced?.multipart ?? []).flatMap((item) => "value" in item ? [item.value] : []),
+          draft.auth.username, draft.auth.value]} />}
     </div>
   </aside>;
 }

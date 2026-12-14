@@ -369,6 +369,12 @@ See the [Phase 4 recovery and product review](design-preview/PHASE_4_RECOVERY.md
 4. The local database status was independently confirmed by the developer as seven migrations, up to date. Verify application-level persistence and remove only the specifically authorized disposable project after confirming its identity. Do not reapply migrations.
 5. Record the final automated, build and focused route checks with the review evidence. Keep the development references available for comparison.
 
+## Advanced API Client
+
+The Workbench now uses the same bounded request builder for Send and the resolved preview, with independent body drafts, editable path parameters, cookie controls, and redacted response inspection. Suites, workflows, regression, and OpenAPI import consume the expanded request model. The saved configuration remains in the existing JSON column. See the completion report for coverage, supported formats, and outstanding work. [Advanced API Client](ADVANCED_API_CLIENT.md)
+
+Keep post-upgrade work focused on richer OpenAPI serialization and safe response capture. External API execution stays outside the current product scope until its execution and credential model has separate approval.
+
 ## Acceptance checklist
 
 - [ ] Every working matrix row has an accountable file and phase. Missing preview behavior has a verified destination inside the approved layout.

@@ -65,22 +65,23 @@ export function parseJson(text: string): unknown {
 /** Optional per-open-tab memory. Never serialize this reference to storage or an API. */
 export type JsonEditorSessionRef = { current: { doc: string; state: ReturnType<EditorState["toJSON"]>; top: number; left: number } | null };
 
-export function JsonEditor({ value, onChange, label, disabled = false, compact = false, fill = false, placeholder, error, validateWhileEditing = true, editorExtensions = [], sessionRef }: {
+export function JsonEditor({ value, onChange, label, disabled = false, compact = false, fill = false, placeholder, error, validateWhileEditing = true, editorExtensions = [], sessionRef, sourceLanguage }: {
   value: string; onChange: (value: string) => void; label: string; disabled?: boolean; compact?: boolean; fill?: boolean;
   placeholder?: string; error?: string; validateWhileEditing?: boolean; editorExtensions?: Extension; sessionRef?: JsonEditorSessionRef;
+  sourceLanguage?: Extension;
 }) {
   const errorId = useId();
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const readOnly = useRef(new Compartment());
   const validation = useRef(new Compartment());
-  const initial = useRef({ value, disabled, label, placeholder, editorExtensions, sessionRef });
+  const initial = useRef({ value, disabled, label, placeholder, editorExtensions, sessionRef, sourceLanguage });
   const updateValue = useRef(onChange);
   useEffect(() => { updateValue.current = onChange; }, [onChange]);
   useEffect(() => {
     if (!host.current) return;
     const start = initial.current;
-    const extensions: Extension = [lineNumbers(), history(), keymap.of([...defaultKeymap, ...historyKeymap]), json(),
+    const extensions: Extension = [lineNumbers(), history(), keymap.of([...defaultKeymap, ...historyKeymap]), start.sourceLanguage ?? json(),
         syntaxHighlighting(highlight), drawSelection({ drawRangeCursor: false }), start.editorExtensions,
         editorStyle, EditorView.contentAttributes.of({ "aria-label": start.label, spellcheck: "false" }),
         ...(start.placeholder ? [editorPlaceholder(start.placeholder)] : []),
@@ -131,10 +132,10 @@ export function JsonEditor({ value, onChange, label, disabled = false, compact =
   }, [disabled]);
 
   const { formatted, invalid } = useMemo(() => {
-    if (!value.trim()) return { formatted: undefined, invalid: false };
+    if (sourceLanguage !== undefined || !value.trim()) return { formatted: undefined, invalid: false };
     try { return { formatted: JSON.stringify(parseJson(value), null, 2), invalid: false }; }
     catch { return { formatted: undefined, invalid: true }; }
-  }, [value]);
+  }, [value, sourceLanguage]);
   const errorMessage = error ?? (validateWhileEditing && invalid && !disabled ? "Enter valid JSON with finite numbers." : undefined);
   useEffect(() => {
     view.current?.dispatch({ effects: validation.current.reconfigure(errorMessage
@@ -145,10 +146,10 @@ export function JsonEditor({ value, onChange, label, disabled = false, compact =
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b border-line px-2 py-1">
       <span className={`${styles.label} px-1 text-xs font-medium text-secondary`}>{label}</span>
       <div className="flex flex-wrap items-center gap-1">
-        <Button variant="quiet" disabled={disabled || formatted === undefined} onClick={() => {
+        {sourceLanguage === undefined && <Button variant="quiet" disabled={disabled || formatted === undefined} onClick={() => {
           const editor = view.current;
           if (editor && formatted !== undefined) editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: formatted } });
-        }} title="Format JSON"><ListTree size={14} aria-hidden="true" /> Format</Button>
+        }} title="Format JSON"><ListTree size={14} aria-hidden="true" /> Format</Button>}
         <CopyButton text={value} disabled={!value || disabled} />
       </div>
     </div>

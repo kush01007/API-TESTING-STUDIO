@@ -14,6 +14,8 @@ import { environmentHeader, environmentRevisionHeader, projectHeader } from "@/f
 import { EnvironmentSecretError } from "@/lib/security/environment-secrets";
 import { resolveRequest, type VariableBindings } from "@/engine/chaining/variableResolver";
 import type { HttpRequest, JsonValue, RequestAuth } from "@/engine/types/request.types";
+import { bodyContentType, checkedCookies, checkedPayload, MAX_TEXT_BYTES } from "@/engine/executor/requestPayload";
+import { validateXmlDocument } from "@/engine/executor/xmlShape";
 import { DEFAULT_TIMEOUT_MS, HTTP_METHODS, MAX_TIMEOUT_MS, SANDBOX_ORIGIN } from "./playground-config";
 
 const restrictedHeaders = new Set([
@@ -137,7 +139,8 @@ export function resolvePlaygroundRequest(config: unknown, bindings?: VariableBin
     }
     if (body !== undefined && !hasFiniteNumbers(body)) return invalid("The JSON body must contain only finite numbers.");
     const template = { url: url as string, method: method as string, body, timeoutMs: timeoutMs as number | undefined,
-      auth: credentials, headers: headers as HttpRequest["headers"] };
+      auth: credentials, headers: headers as HttpRequest["headers"],
+      payload: checkedPayload(config.payload), cookies: checkedCookies(config.cookies, false) };
     return validatePlaygroundRequest(resolveRequest(template, bindings?.values ?? new Map(), bindings));
   } catch (error) {
     return invalid(error instanceof RangeError ? "The request is too deeply nested or too large." :
@@ -213,5 +216,18 @@ export function validatePlaygroundRequest(config: unknown): Validation<HttpReque
     }
   }
 
-  return { ok: true, value: { url: target.href, method, headers: Object.fromEntries(outgoingHeaders), body, timeoutMs, auth: checkedAuth } };
+  try {
+    if (body !== undefined && new TextEncoder().encode(JSON.stringify(body)).length > MAX_TEXT_BYTES) return invalid("The JSON body exceeds 64 KiB.", 413);
+    const payload = checkedPayload(config.payload);
+    if (payload?.kind === "xml") validateXmlDocument(payload.text);
+    const cookies = checkedCookies(config.cookies);
+    if (cookies?.length && (outgoingHeaders.has("cookie") ||
+      checkedAuth?.type === "api-key" && checkedAuth.location === "header" && checkedAuth.name.toLowerCase() === "cookie")) {
+      return invalid("Configure cookies in either the Cookies editor or the Cookie header.");
+    }
+    const result = { url: target.href, method, headers: Object.fromEntries(outgoingHeaders), body, timeoutMs, auth: checkedAuth,
+      ...(payload && { payload }), ...(cookies && { cookies }) };
+    bodyContentType(result, new Headers(outgoingHeaders));
+    return { ok: true, value: result };
+  } catch (error) { return invalid(error instanceof RangeError ? "The request body is too deeply nested." : error instanceof Error ? error.message : "Invalid request body."); }
 }

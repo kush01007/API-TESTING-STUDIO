@@ -4,11 +4,11 @@ import { runTest } from "@/engine/runner/testRunner";
 import { checkPlaygroundAssertions } from "@/features/playground/playground-assertion-server";
 import { playgroundRedactor } from "@/features/playground/playground-output-redaction";
 import { isObject, playgroundJson, readPlaygroundExecution, resolvePlaygroundRequest } from "@/features/playground/playground-server";
-import { MAX_TEST_CONFIG_BYTES } from "@/features/playground/playground-test-config";
+import { MAX_EXECUTION_BYTES } from "@/engine/executor/requestPayload";
 import { publicTestResult } from "@/features/playground/playground-test-result";
 
 export async function POST(request: Request): Promise<Response> {
-  const input = await readPlaygroundExecution(request, MAX_TEST_CONFIG_BYTES);
+  const input = await readPlaygroundExecution(request, MAX_EXECUTION_BYTES);
   if (!input.ok) return playgroundJson({ message: input.message }, input.status);
   const { data, bindings, secretValues } = input.value;
   if (!isObject(data)) return playgroundJson({ message: "Send a request and its response assertions." }, 400);

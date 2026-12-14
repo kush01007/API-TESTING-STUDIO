@@ -4,6 +4,7 @@
 
 import type { JsonDataType } from "@/engine/types/assertion.types";
 import type { JsonValue } from "@/engine/types/request.types";
+import type { AdvancedDraft, DraftFormField } from "@/features/workspace/advanced-draft";
 import { asObject, parseOpenApi, type OpenApiObject } from "./openApiParser";
 
 const methods = ["get", "post", "put", "patch", "delete", "head", "options", "trace"];
@@ -40,6 +41,8 @@ export interface ImportedOperation {
   invalidStatus?: number;
   requestSchema?: JsonValue;
   body?: JsonValue;
+  advancedBody?: AdvancedDraft;
+  contentType?: string;
   bodySource?: string;
   fields: ImportedField[];
   warnings: string[];
@@ -168,7 +171,36 @@ function mapFields(schema: OpenApiObject | undefined, warnings: Set<string>): Im
   });
 }
 
-export function importOperations(source: string, format: "json" | "yaml"): ImportedOperation[] {
+function advancedBody(contentType: string, body: JsonValue | undefined, schema: OpenApiObject | undefined, warnings: Set<string>): AdvancedDraft {
+  if (contentType === "application/octet-stream") {
+    warnings.add("Select a local file for the imported binary request.");
+    return { mode: "binary", binary: {} };
+  }
+  if (contentType === "application/x-www-form-urlencoded" || contentType === "multipart/form-data") {
+    const entries = asObject(body) ?? {};
+    const properties = asObject(schema?.properties) ?? {};
+    const keys = [...new Set([...Object.keys(properties), ...Object.keys(entries)])];
+    if (keys.length > 100) warnings.add("Only the first 100 form fields were imported.");
+    const fields: DraftFormField[] = [];
+    const files: { key: string }[] = [];
+    for (const key of keys.slice(0, 100)) {
+      const property = asObject(properties[key]);
+      const value = entries[key] ?? makeSample(properties[key]);
+      if (contentType === "multipart/form-data" && property?.format === "binary") files.push({ key });
+      else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") fields.push({ key, value: String(value) });
+      else warnings.add("Review non-scalar form fields and custom encodings before sending.");
+    }
+    if (files.length) warnings.add("Select local files for the imported multipart file fields.");
+    return contentType === "multipart/form-data" ? { mode: "multipart", multipart: [...fields, ...files] } : { mode: "form", form: fields };
+  }
+  const mode = contentType === "text/html" ? "html" : contentType.endsWith("xml") ? "xml" : "text";
+  if (typeof body !== "string") warnings.add("Supply a text example in the imported request body.");
+  return { mode, text: { [mode]: typeof body === "string" ? body : "" } };
+}
+
+const workbenchMedia = ["text/plain", "application/xml", "text/xml", "text/html", "application/x-www-form-urlencoded", "multipart/form-data", "application/octet-stream"];
+
+export function importOperations(source: string, format: "json" | "yaml", advanced = false): ImportedOperation[] {
   const { root, resolve } = parseOpenApi(source, format);
   const operations: ImportedOperation[] = [];
   let previewLength = 0;
@@ -202,10 +234,11 @@ export function importOperations(source: string, format: "json" | "yaml"): Impor
           const documented = documentedExample(parameter) ?? (schema && documentedExample(schema));
           const sample = documented ? documented.value : makeSample(schema);
           const scalar = typeof sample === "string" || typeof sample === "number" || typeof sample === "boolean";
-          const supportedLocation = ["path", "query", "header"].includes(parameter.in);
-          const standardStyle = parameter.in === "query" ? "form" : "simple";
+          const supportedLocation = ["path", "query", "header"].includes(parameter.in) || advanced && parameter.in === "cookie";
+          const standardStyle = parameter.in === "query" || parameter.in === "cookie" ? "form" : "simple";
           const canPrefill = scalar && supportedLocation && (parameter.style === undefined || parameter.style === standardStyle);
-          if (!canPrefill) warnings.add("Some parameters require manual entry. Only simple scalar path, query, and header values are prefilled.");
+          if (!canPrefill) warnings.add(advanced ? "Some parameters need manual entry. Only scalar values with the default serialization can be prefilled."
+            : "Some parameters require manual entry. Only simple scalar path, query, and header values are prefilled.");
           parameters.set(`${parameter.in}:${parameter.in === "header" ? parameter.name.toLowerCase() : parameter.name}`, {
             name: parameter.name, location: parameter.in, required: parameter.required === true,
             description: typeof parameter.description === "string" ? parameter.description : undefined,
@@ -215,16 +248,23 @@ export function importOperations(source: string, format: "json" | "yaml"): Impor
       }
 
       const requestBody = operation.requestBody === undefined ? undefined : asObject(resolve(operation.requestBody, warnings));
-      const media = asObject(asObject(requestBody?.content)?.["application/json"]);
-      if (requestBody && !media) warnings.add("This operation has no application/json request body to prefill.");
+      const content = asObject(requestBody?.content);
+      const contentType = content?.["application/json"] ? "application/json" : advanced
+        ? workbenchMedia.find((type) => content?.[type] !== undefined) : undefined;
+      const media = contentType ? asObject(content?.[contentType]) : undefined;
+      const json = contentType === "application/json";
+      if (requestBody && !media) warnings.add(advanced ? "The operation uses an unrecognized body format. Configure its body manually."
+        : "This operation has no application/json request body to prefill.");
+      if (advanced && content && Object.keys(content).length > 1 && contentType) warnings.add("One documented media type is prefilled. Review alternatives before sending.");
       if (Object.values(asObject(media?.examples) ?? {}).some((example) => asObject(example)?.externalValue !== undefined)) warnings.add("External examples are not loaded.");
       reviewSchema(media?.schema, warnings);
       const schema = asObject(media?.schema);
       const documented = (media && documentedExample(media)) ?? (schema && documentedExample(schema));
-      const body = documented ? documented.value : makeSample(media?.schema);
-      if (schema && schemaType(schema) !== "object") warnings.add("Field tests require a top-level object schema.");
-      if (media && body === undefined) warnings.add("Provide a valid JSON sample before generating body tests.");
-      const fields = mapFields(schema, warnings);
+      const body = documented ? documented.value : json ? makeSample(media?.schema) : undefined;
+      const bodyDraft = contentType && !json ? advancedBody(contentType, body, schema, warnings) : undefined;
+      if (json && schema && schemaType(schema) !== "object") warnings.add("Field tests require a top-level object schema.");
+      if (json && media && body === undefined) warnings.add("Provide a valid JSON sample before generating body tests.");
+      const fields = json ? mapFields(schema, warnings) : [];
       const sampleObject = asObject(body);
       if (fields.some(({ field }) => !sampleObject || !Object.hasOwn(sampleObject, field))) {
         warnings.add("Some schema fields are absent from the sample. Add valid values for those fields before generating their tests.");
@@ -238,7 +278,8 @@ export function importOperations(source: string, format: "json" | "yaml"): Impor
       const imported: ImportedOperation = {
         path, method: method.toUpperCase(), servers, parameters: [...parameters.values()], responseStatuses,
         description: typeof operation.description === "string" ? operation.description : typeof operation.summary === "string" ? operation.summary : undefined,
-        successStatus, invalidStatus, requestSchema: media?.schema, body,
+        successStatus, invalidStatus, requestSchema: media?.schema, body: json ? body : undefined,
+        ...(advanced && { advancedBody: bodyDraft, contentType }),
         bodySource: documented?.source ?? (body !== undefined ? "Generated sample" : undefined), fields, warnings: [...warnings],
       };
       previewLength += JSON.stringify(imported).length;

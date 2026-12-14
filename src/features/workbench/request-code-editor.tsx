@@ -2,12 +2,13 @@
 
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { indentWithTab } from "@codemirror/commands";
-import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
+import { bracketMatching, foldGutter, foldKeymap, HighlightStyle, indentOnInput, indentUnit, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { EditorState, Prec } from "@codemirror/state";
 import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap } from "@codemirror/view";
 import { indentationMarkers } from "@replit/codemirror-indentation-markers";
 import type { ComponentProps } from "react";
+import { tags } from "@lezer/highlight";
 import { JsonEditor } from "@/features/playground/workspace-code";
 
 // Theme variables resolve in both explicit and system themes; no separate editor theme is needed.
@@ -38,4 +39,27 @@ export const professionalEditorExtensions = [
 
 export function RequestJsonEditor({ className, ...props }: Omit<ComponentProps<typeof JsonEditor>, "editorExtensions"> & { className: string }) {
   return <div className={className}><JsonEditor {...props} editorExtensions={professionalEditorExtensions} /></div>;
+}
+
+const plain = [] as const;
+const markup = StreamLanguage.define({
+  startState: () => ({ tag: false }),
+  token(stream, state) {
+    if (stream.match(/<!--.*?(?:-->|$)/)) return "comment";
+    if (stream.match(/<\/?[\w:.-]+/)) { state.tag = true; return "tagName"; }
+    if (state.tag && stream.match(/\/?>/)) { state.tag = false; return "tagName"; }
+    if (state.tag && stream.match(/"[^"]*"|'[^']*'/)) return "string";
+    if (state.tag && stream.match(/[\w:.-]+(?=\s*=)/)) return "attributeName";
+    if (!state.tag && stream.match(/&[\w#]+;/)) return "atom";
+    stream.next();
+    return null;
+  },
+});
+const markupLanguage = [markup, syntaxHighlighting(HighlightStyle.define([
+  { tag: tags.tagName, color: "var(--studio-info)" }, { tag: tags.attributeName, color: "var(--studio-warning)" },
+  { tag: tags.string, color: "var(--studio-positive)" }, { tag: tags.comment, color: "var(--studio-muted)" },
+]))];
+
+export function RequestSourceEditor({ mode, ...props }: Omit<ComponentProps<typeof RequestJsonEditor>, "sourceLanguage"> & { mode: "text" | "xml" | "html" }) {
+  return <RequestJsonEditor {...props} sourceLanguage={mode === "text" ? plain : markupLanguage} />;
 }

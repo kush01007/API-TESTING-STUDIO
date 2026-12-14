@@ -21,7 +21,7 @@ export function POST(request: Request) {
     if (new TextEncoder().encode(source).length > MAX_OPENAPI_BYTES) throw jsonResponse({ message: "OpenAPI files are limited to 128 KiB." }, 413);
     if (!Array.isArray(selected) || !selected.length || selected.length > 100) throw new WorkspaceInputError("Select between 1 and 100 operations.");
     let operations;
-    try { operations = importOperations(source, format); }
+    try { operations = importOperations(source, format, true); }
     catch (error) { throw new WorkspaceInputError(error instanceof Error ? error.message : "Invalid OpenAPI document."); }
     const used = new Set<number>();
     const entries = selected.map((entry) => {
@@ -32,8 +32,8 @@ export function POST(request: Request) {
       const operation = operations[index];
       const server = operation.servers[serverIndex] ?? (serverIndex === 0 && !operation.servers.length ? "" : undefined);
       if (server === undefined) throw new WorkspaceInputError("Choose a documented server for every selected operation.");
-      const { url, headers, queries, bodyText } = importedRequestValues(operation, server);
-      const draft = savedDraft({ method: operation.method, url, config: { headers, queries, bodyText, auth: { type: "none" } } });
+      const { url, headers, queries, bodyText, advanced } = importedRequestValues(operation, server);
+      const draft = savedDraft({ method: operation.method, url, config: { headers, queries, bodyText, advanced, auth: { type: "none" } } });
       return { name: nameOf(`${operation.method} ${operation.path}`.slice(0, 100)), draft };
     });
     const projectId = idOf(project);

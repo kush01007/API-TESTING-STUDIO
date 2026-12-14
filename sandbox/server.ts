@@ -7,6 +7,7 @@ import { handleRegister } from "./routes/auth";
 import { authenticateOrders, listAdminOrders, requireOrdersAdmin } from "./routes/orders";
 import { authenticateWorkflow, createOrder, getOrder, listProducts, login } from "./routes/workflow";
 import { getRegressionProduct, setRegressionVersion } from "./routes/regression";
+import { clientFixture, readFixtureBody } from "./routes/clientFixture";
 
 const HOST = "127.0.0.1";
 const PORT = 4000;
@@ -44,6 +45,7 @@ app.post("/api/orders", authenticateWorkflow, parseJson, handleJsonError, create
 app.get("/api/orders/:id", authenticateWorkflow, getOrder);
 app.get("/api/regression/product", getRegressionProduct);
 app.post("/api/regression/version", parseJson, handleJsonError, setRegressionVersion);
+app.all("/api/client-fixture/:value", readFixtureBody, handleJsonError, clientFixture);
 
 app.use((_req, res) => {
   res.status(404).json({ message: "Route not found" });

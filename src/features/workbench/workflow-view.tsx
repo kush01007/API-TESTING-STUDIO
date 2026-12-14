@@ -10,7 +10,8 @@ import { Fragment, useEffect, useId, useImperativeHandle, useRef, useState, type
 import { ArrowDown, ArrowUp, GitBranch, Play, Plus, Trash2 } from "lucide-react";
 import { isVariableName } from "@/engine/chaining/variableExtractor";
 import { variableNames } from "@/engine/chaining/variableResolver";
-import type { HttpRequest, JsonValue } from "@/engine/types/request.types";
+import type { FormField, HttpRequest, JsonValue, WirePayload } from "@/engine/types/request.types";
+import { checkedCookies, checkedPayload } from "@/engine/executor/requestPayload";
 import { MAX_WORKFLOW_STEPS, MAX_WORKFLOW_TIMEOUT_MS, type VariableExtraction, type WorkflowConfig, type WorkflowResult, type WorkflowStep } from "@/engine/types/workflow.types";
 import { emptyAuth, requestAuth, RequestAuthEditor, type AuthDraft } from "@/features/playground/playground-auth";
 import { sandboxWorkflow } from "@/features/playground/playground-workflow-example";
@@ -31,6 +32,9 @@ type StepDraft = {
   id: string; name: string; method: string; url: string; headers: string; body: string;
   auth: AuthDraft; expected: string; timeout: string; assertions: AssertionDraft[]; extract: VariableExtraction[];
   continueOnFailure?: boolean;
+  wireBody?: string;
+  uploadBody?: WirePayload;
+  cookies?: string;
 };
 
 const control = "studio-control mt-1 block w-full";
@@ -38,6 +42,10 @@ const workflowViews = [["steps", "Request"], ["assertions", "Assertions"], ["ext
 const hasExpectedStatus = (value: string) => /^(?:[1-5][0-9]{2})$/.test(value);
 
 export type WorkflowDraftActions = { appendRequest: (request: HttpRequest, name?: string) => void };
+
+function containsFile(payload?: WirePayload) {
+  return payload?.kind === "binary" || payload?.kind === "multipart" && payload.parts.some((part) => "file" in part);
+}
 
 export function workflowStepDraft(step: WorkflowStep): StepDraft {
   const { request } = step;
@@ -50,6 +58,8 @@ export function workflowStepDraft(step: WorkflowStep): StepDraft {
     id: step.id, name: step.name, method: request.method, url: request.url, auth: authDraft,
     headers: request.headers ? JSON.stringify(request.headers, null, 2) : "",
     body: request.body === undefined ? "" : JSON.stringify(request.body, null, 2),
+    ...(request.payload && (containsFile(request.payload) ? { uploadBody: request.payload } : { wireBody: JSON.stringify(request.payload, null, 2) })),
+    ...(request.cookies?.length && { cookies: JSON.stringify(request.cookies, null, 2) }),
     expected: String(step.assertions.find((rule) => rule.type === "status")?.expected ?? ""),
     timeout: String(request.timeoutMs ?? ""),
     assertions: assertionDrafts(additional),
@@ -79,8 +89,14 @@ function buildStep(draft: StepDraft, index: number): WorkflowStep {
   if (headers !== undefined && (headers === null || typeof headers !== "object" || Array.isArray(headers) || Object.values(headers).some((value) => typeof value !== "string"))) {
     throw new Error(`${label} Headers must be a JSON object with string values.`);
   }
-  const body = jsonInput(draft.body, `${label} Body`);
-  if ((draft.method === "GET" || draft.method === "HEAD") && body !== undefined) throw new Error(`${label} GET and HEAD cannot include a request body.`);
+  let payload: WirePayload | undefined;
+  let cookies: FormField[] | undefined;
+  try {
+    payload = checkedPayload(draft.uploadBody ?? jsonInput(draft.wireBody ?? "", "Body payload"));
+    cookies = checkedCookies(jsonInput(draft.cookies ?? "", "Cookies"), false);
+  } catch (error) { throw new Error(`${label} ${error instanceof Error ? error.message : "Invalid body payload or cookies."}`); }
+  const body = payload ? undefined : jsonInput(draft.body, `${label} Body`);
+  if ((draft.method === "GET" || draft.method === "HEAD") && (body !== undefined || payload)) throw new Error(`${label} GET and HEAD cannot include a request body.`);
   const names = new Set<string>();
   for (const rule of draft.extract) {
     if (!isVariableName(rule.name) || !/^(?:body(?:\..+)?|headers\..+)$/.test(rule.path) || names.has(rule.name)) throw new Error(`${label} Extraction needs unique, valid variable names and response paths.`);
@@ -90,7 +106,7 @@ function buildStep(draft: StepDraft, index: number): WorkflowStep {
   try { additional = buildResponseAssertions(draft.assertions); }
   catch (error) { throw new Error(`${label} ${error instanceof Error ? error.message : "Check the response assertions."}`); }
   return { id: draft.id, name: draft.name, request: { url: draft.url, method: draft.method, auth: requestAuth(draft.auth), timeoutMs,
-    headers: headers as Record<string, string> | undefined, body: body as JsonValue | undefined },
+    headers: headers as Record<string, string> | undefined, body: body as JsonValue | undefined, ...(payload && { payload }), ...(cookies?.length && { cookies }) },
     assertions: [{ type: "status", expected: Number(draft.expected) }, ...additional], extract: draft.extract, continueOnFailure: draft.continueOnFailure,
   };
 }
@@ -100,7 +116,7 @@ function StepEditor({ step, running, onEdit, view }: {
   onEdit: (next: StepDraft) => void; view: string;
 }) {
   const change = (next: Partial<StepDraft>) => { if (!running) onEdit({ ...step, ...next }); };
-  const referencedValues = [step.url, step.headers, step.body, step.auth.name, step.auth.username, step.auth.value];
+  const referencedValues = [step.url, step.headers, step.body, step.wireBody ?? "", step.cookies ?? "", step.auth.name, step.auth.username, step.auth.value];
   const dependencies = [...new Set(referencedValues.flatMap(variableNames))];
   function changeExtraction(index: number, update: Partial<VariableExtraction>) {
     change({ extract: step.extract.map((rule, i) => i === index ? { ...rule, ...update } : rule) });
@@ -116,7 +132,16 @@ function StepEditor({ step, running, onEdit, view }: {
         value={step.timeout} placeholder={String(DEFAULT_TIMEOUT_MS)} onChange={(event) => change({ timeout: event.target.value })} /></label>
     </div>
     {dependencies.length > 0 && <p className="text-xs text-secondary">Uses variables {dependencies.map((name) => <code key={name} className="mr-1 inline-block rounded bg-active px-1 text-accent-ink">{name}</code>)}</p>}
-    <RequestJsonEditor className="dp-workflow-json" label="JSON request body" compact disabled={running} value={step.body} onChange={(body) => change({ body })} />
+    {step.uploadBody ? <div className="dp-pane-toolbar"><span>File payload copied from the request. Run in memory or remove the file payload before saving.</span>
+      <Button disabled={running} onClick={() => change({ uploadBody: undefined })}>Remove file payload</Button></div>
+      : step.wireBody !== undefined ? <RequestJsonEditor className="dp-workflow-json" label="Advanced body payload" compact disabled={running}
+        value={step.wireBody} onChange={(wireBody) => change({ wireBody })} />
+      : <RequestJsonEditor className="dp-workflow-json" label="JSON request body" compact disabled={running} value={step.body} onChange={(body) => change({ body })} />}
+    <details className="min-w-0 rounded-md border border-line p-2">
+      <summary className="cursor-pointer font-medium">Request cookies</summary>
+      <p className="dp-help-line">Use a list of key and value pairs. Use environment references for cookie values you plan to save.</p>
+      <RequestJsonEditor className="dp-workflow-json" label="Workflow cookies" compact disabled={running} value={step.cookies ?? ""} onChange={(cookies) => change({ cookies })} />
+    </details>
     <details className="min-w-0 rounded-md border border-line p-2.5">
       <summary className="cursor-pointer font-medium">Request headers (JSON){step.headers.trim() ? " · configured" : ""}</summary>
       <RequestJsonEditor className="dp-workflow-json mt-2" label="Headers (JSON object)" compact disabled={running} value={step.headers} onChange={(headers) => change({ headers })} />
@@ -287,7 +312,7 @@ export function PlaygroundWorkflow({ ref, workspaceId, projectId, readOnly = fal
         </div></div>
         <div className="dp-tab-line"><Tabs group={group} label="Step configuration" value={view} items={workflowViews} onChange={setView} /></div>
         <details className="min-w-0 px-3 py-2"><summary className="cursor-pointer text-xs text-secondary">Step variables</summary>
-          <VariableReferences environment={environmentDetails} templates={[selected.url, selected.headers, selected.body, selected.auth.username, selected.auth.value]}
+          <VariableReferences environment={environmentDetails} templates={[selected.url, selected.headers, selected.body, selected.wireBody ?? "", selected.cookies ?? "", selected.auth.username, selected.auth.value]}
             runtime={steps.slice(0, selectedIndex).flatMap((step, index) => step.extract.map((rule) => ({
               name: rule.name, sensitive: rule.sensitive || Boolean(result?.steps[index]?.variables.find(({ name, sensitive }) => name === rule.name && sensitive)),
               available: !stale && Boolean(result?.steps[index]?.variables.some(({ name }) => name === rule.name)),

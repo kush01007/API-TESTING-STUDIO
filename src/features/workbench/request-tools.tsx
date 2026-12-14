@@ -23,12 +23,13 @@ export function WorkbenchRequestTools({ tab, view, workspaceId, environment, rea
   const scopeKey = JSON.stringify([workspaceId, tab.projectId, environmentKey]);
   const key = requestEvidenceKey(tab, scopeKey);
   const revision = useMemo(() => ({ key, reply: tab.reply }), [key, tab.reply]);
-  const bodyText = draft.method === "GET" || draft.method === "HEAD" ? "" : draft.bodyText;
+  const mode = draft.advanced?.mode ?? "json";
+  const bodyText = draft.method === "GET" || draft.method === "HEAD" || mode !== "json" ? "" : draft.bodyText;
   const response = ready && !replyIsStale(tab, environmentKey) && tab.reply?.result.kind === "response" ? tab.reply.result : undefined;
   const build = () => buildRequestDraft(draft);
   return <>
     <div className="dp-tool-host dp-integrated-tool" hidden={view !== "tests"}>
-      <PlaygroundTests buildRequest={build} bodyText={bodyText} requestKey={key} imported={tab.imported} auth={requestAuth(draft.auth)}
+      <PlaygroundTests buildRequest={build} bodyMode={mode} bodyText={bodyText} requestKey={key} imported={tab.imported} auth={requestAuth(draft.auth)}
         registrationDefaults={!tab.imported && draft.method === "POST" && draft.url.trim().split(/[?#]/, 1)[0] === registrationUrl}
         workspaceId={workspaceId} projectId={tab.projectId} requestId={tab.savedId} environment={environment} environmentReady={ready} readOnly={readOnly} onAccessError={onAccessError} />
     </div>

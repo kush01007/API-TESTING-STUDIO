@@ -14,9 +14,10 @@ const lifetime = 60 * 60 * 1000;
 
 export function executionFingerprint(request: Request, resolved: HttpRequest) {
   // A digest can be compared after restart. Only the short-lived receipt uses the in-process key.
-  const { url, method, body, headers, auth, timeoutMs } = resolved;
+  const { url, method, body, headers, auth, timeoutMs, payload, cookies } = resolved;
   return createHmac("sha256", process.env.STUDIO_ENVIRONMENT_KEY || process.env.DATABASE_URL || secret)
-    .update(JSON.stringify([url, method, body, headers, auth, timeoutMs, request.headers.get(environmentHeader), request.headers.get(environmentRevisionHeader)])).digest("hex");
+    .update(JSON.stringify([url, method, body, headers, auth, timeoutMs, request.headers.get(environmentHeader), request.headers.get(environmentRevisionHeader),
+      ...(payload || cookies?.length ? [payload, cookies] : [])])).digest("hex");
 }
 
 export function signSnapshot(user: string, workspace: string, fingerprint: string, snapshot: HttpResponse) {

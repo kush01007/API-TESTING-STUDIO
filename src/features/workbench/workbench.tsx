@@ -41,7 +41,7 @@ import { catalogRequestLocation, requestFolder, saveLocatedRequest } from "./req
 import { useSavedTabRestore } from "./saved-tab-restore";
 import type { MenuAction } from "./action-menu";
 import type { EditorIssue, PanelLayout } from "./request-panels";
-import { changeDraft, draftKey, isDirty, receiveReply, renamePersistedTab, reorderRequestTabs, replyIsStale, saveSnapshot, tabFromSaved, type RequestTab } from "./request-tabs";
+import { changeDraft, draftKey, editorSessions, isDirty, receiveReply, renamePersistedTab, reorderRequestTabs, replyIsStale, saveSnapshot, tabFromSaved, type RequestTab } from "./request-tabs";
 import "./workbench.css";
 
 type User = Parameters<typeof AccountMenu>[0]["user"];
@@ -348,7 +348,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     if (owner) revealFolder(owner, requestFolder(owner.collections, tab.savedId));
   }
   function put(tab: RequestTab, source?: "editor" | "explorer") {
-    const opened = { ...tab, bodyEditorSessionRef: { current: null } };
+    const opened = { ...tab, ...editorSessions() };
     setTabs((before) => before.some(({ id }) => id === tab.id) ? before : [...before, opened]);
     activate(tab, source);
   }
@@ -381,7 +381,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     open: { ids: currentTabs.flatMap(({ savedId }) => savedId ? [savedId] : []), activeId: current?.savedId },
     onRestore: (restored, activeId) => {
       if (!restored.length) return;
-      const opened = restored.map((tab) => ({ ...tab, bodyEditorSessionRef: { current: null } }));
+      const opened = restored.map((tab) => ({ ...tab, ...editorSessions() }));
       setTabs((before) => [...before, ...opened.filter((tab) => !before.some(({ savedId }) => savedId === tab.savedId))]);
       const selected = restored.find(({ savedId }) => savedId === activeId) ?? restored.at(-1)!;
       if (!activeRef.current[selected.projectId]) activate(selected, "restore");
@@ -409,9 +409,9 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   function applyOperation(imported: NonNullable<RequestTab["imported"]>, server: string) {
     const method = HTTP_METHODS.find((item) => item === imported.method);
     if (!method || !project || !canEdit || operation.current || !go("request")) return false;
-    const { url, headers, queries, bodyText } = importedRequestValues(imported, server);
+    const { url, headers, queries, bodyText, advanced } = importedRequestValues(imported, server);
     const id = startDraft(`${method} ${imported.path}`.slice(0, 100), {
-      ...newRequestDraft(), method, url, bodyText,
+      ...newRequestDraft(), method, url, bodyText, advanced,
       headers: headers.map((row, id) => ({ ...row, id })), queries: queries.map((row, id) => ({ ...row, id })),
     }, undefined, imported);
     if (!id) return false;
@@ -1136,7 +1136,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
                 createReason={!canEdit ? "An editor role is required." : writeInProgress ? "Wait for the workspace change to finish." : undefined} />}
             </div>
             {loading && <div role="status" className="dp-result-notice">Loading saved request…</div>}
-            {editor && current && project ? <RequestEditor key={current.instance} tab={current} update={update} issue={issues[current.id]} naming={titleName}
+            {editor && current && project ? <RequestEditor key={current.instance} tab={current} workspaceId={workspaceId} development={development}
+              update={update} issue={issues[current.id]} naming={titleName}
               rename={() => renameTitle(current.id)} save={save} saveAll={saveAll} saveAllReason={saveAllReason}
                 send={() => { void send(); }} cancel={() => { void sends.current.get(current.id)?.cancel(); }} busy={busy.has(current.id)} saving={savingRequest === current.id}
               writeInProgress={writeInProgress} readOnly={writing}
@@ -1145,6 +1146,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
               setUtility={setUtility}
               selectRequest={(requestSection) => patch(current.id, (tab) => ({ ...tab, requestSection }))}
               selectResponse={(responseSection) => patch(current.id, (tab) => ({ ...tab, responseSection }))}
+              setResponseSearch={(responseSearch) => patch(current.id, (tab) => ({ ...tab, responseSearch }))}
               setResponsePretty={(responsePretty) => patch(current.id, (tab) => ({ ...tab, responsePretty }))} /> : <Blank title={project ? "No request open" : catalog.pending && workspace ? "Loading projects…" : projectId ? "Project unavailable" : "Choose a project"}
               action={project ? canEdit && <div className="flex flex-wrap justify-center gap-2"><Button variant="primary" onClick={() => createRequest()}>New request</Button>
                 <Button onClick={() => createRequest("Sandbox registration", undefined, true)}>Open sandbox example</Button></div>

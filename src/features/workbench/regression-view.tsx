@@ -93,7 +93,10 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
       validateRegressionSnapshot(response);
       const identity = await fingerprint(buildRequest(), scopeKey);
       clearResults();
-      const { captureReceipt, ...snapshot } = response;
+      const captureReceipt = response.captureReceipt;
+      const snapshot = { ...response };
+      delete snapshot.captureReceipt;
+      delete snapshot.executed;
       setBaseline({ fingerprint: identity, response: snapshot, scopeKey, receipt: captureReceipt });
       setNotice(baseline ? "Trusted baseline replaced." : "Trusted baseline captured.");
     } catch (problem) {
@@ -174,7 +177,7 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
         if (mode === "save") { clearResults(); setBaseline({ fingerprint: "", response: item.definition.response }); }
       }} onClear={() => { clearResults(); setSaved(null); setBaseline(null); }} />}
     {!requestId && <p className="dp-help-line">Save this request to keep baselines and comparisons across sessions.</p>}
-    <fieldset disabled={busy !== null} className="mt-3 min-w-0 space-y-3">
+    <fieldset disabled={busy !== null} className="dp-regression-config">
       <div className="flex flex-wrap items-center gap-2">
         <Button disabled={!response} onClick={capture}><ScanLine size={15} aria-hidden="true" />{baseline ? "Replace baseline" : "Capture baseline"}</Button>
         <Button variant="primary" disabled={!baseline || readOnly || differentEnvironment || !validTolerances} onClick={compare}><GitCompareArrows size={15} aria-hidden="true" />Run and compare</Button>
@@ -187,7 +190,7 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
         <label className="dp-field">Ignored body fields, one path per line
           <textarea className={`${control} font-mono`} rows={3} value={ignored} placeholder={"timestamp\nitems.*.id"} spellCheck={false} onChange={(event) => { setIgnored(event.target.value); clearResults(); }} />
         </label>
-        <div className="min-w-0 space-y-3">
+        <div className="min-w-0 space-y-1.5">
           <label className="flex items-center gap-2"><input type="checkbox" className="studio-check" checked={compareValues} onChange={(event) => { setCompareValues(event.target.checked); clearResults(); }} /> Compare response values</label>
           <div className="dp-config-grid">
             <label className="min-w-0">Time tolerance (ms)<input className={control} type="number" min="0" value={toleranceMs} onChange={(event) => { setToleranceMs(event.target.value); clearResults(); }} /></label>
@@ -217,7 +220,7 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
     <div className="dp-workgrid dp-equal-grid dp-snapshot-grid"><ResponseSnapshot title="Baseline" response={baseline?.response} /><ResponseSnapshot title="Current response" response={shown?.response ?? response} /></div>
     <section className="dp-workpane" aria-label="Comparison results"><div className="dp-pane-heading"><div><h2>Comparison results</h2><p>{shown ? `${shown.result.differences.length} changes` : "Compare both responses to inspect changes."}</p></div>
       {shown && <StatusBadge tone={stale ? "warning" : shown.result.status === "REGRESSION" ? "negative" : shown.result.status === "CHANGED" ? "warning" : "positive"}>{stale ? "Outdated" : shown.result.status}</StatusBadge>}</div>
-      <div className="dp-pane-toolbar"><label className="dp-field">Show differences<select className="studio-control" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">All severities</option>{Object.entries(severityLabels).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <div className="dp-pane-toolbar dp-regression-results-toolbar"><label className="dp-test-status">Severity<select className="studio-control" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">All severities</option>{Object.entries(severityLabels).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         {shown && <p role="status">Breaking {shown.result.counts.breaking} · Non-breaking {shown.result.counts.nonBreaking} · Informational {shown.result.counts.informational}</p>}</div>
       {shown ? <div className="dp-table-wrap"><table className="dp-table dp-regression"><thead><tr><th>Path</th><th>Change</th><th>Severity</th><th>Baseline</th><th>Current</th></tr></thead><tbody>
         {visibleDifferences.map((difference,index) => <tr key={index}><td><code>{difference.path}</code></td><td>{categoryLabels[difference.category]}</td><td>{severityLabels[difference.severity]}</td>
