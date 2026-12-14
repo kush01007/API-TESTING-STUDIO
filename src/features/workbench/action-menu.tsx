@@ -5,16 +5,18 @@ import { createPortal } from "react-dom";
 import { Ellipsis } from "lucide-react";
 import { WorkspaceTooltip } from "@/features/playground/workspace-tooltip";
 
-export type MenuAction = {
-  id?: string; label: string; run: () => void; icon?: ReactNode; danger?: boolean; separator?: boolean; shortcut?: string; current?: boolean; disabled?: boolean; reason?: string;
+type MenuEntry = {
+  id?: string; label: string; icon?: ReactNode; danger?: boolean; separator?: boolean; shortcut?: string; current?: boolean; reason?: string;
 };
+export type MenuAction = MenuEntry & { run: () => void; disabled?: boolean };
+type UnavailableMenuAction = MenuEntry & { disabled: true; run?: undefined; status?: string };
 
-function menuPosition(trigger: HTMLButtonElement | null, count: number, separators: number, compact: boolean) {
+function menuPosition(trigger: HTMLButtonElement | null, count: number, separators: number) {
   if (!trigger?.getClientRects().length) return null;
   const box = trigger.getBoundingClientRect();
   if (box.bottom <= 0 || box.top >= innerHeight) return null;
   const width = Math.min(200, innerWidth - 16);
-  const desired = Math.min(320, 8 + count * (compact ? 24 : 28) + separators * 7);
+  const desired = Math.min(320, 8 + count * 28 + separators * 7);
   const below = innerHeight - box.bottom - 12;
   const above = below < desired && box.top > below + 12;
   const maxHeight = Math.min(desired, Math.max(0, above ? box.top - 12 : below));
@@ -23,8 +25,9 @@ function menuPosition(trigger: HTMLButtonElement | null, count: number, separato
     container: trigger.closest("dialog[open]") ?? document.body };
 }
 
-export function ActionMenu({ label, actions, className = "", triggerText, icon, compact = false, tabIndex }: {
-  label: string; actions: readonly MenuAction[]; className?: string; triggerText?: string; icon?: ReactNode; compact?: boolean; tabIndex?: number;
+export function ActionMenu({ label, actions, className = "", triggerText, icon, tooltipText = label, tabIndex }: {
+  label: string; actions: readonly (MenuAction | UnavailableMenuAction)[]; className?: string; triggerText?: string; icon?: ReactNode;
+  tooltipText?: string; tabIndex?: number;
 }) {
   const id = useId();
   const tooltip = useId();
@@ -32,13 +35,14 @@ export function ActionMenu({ label, actions, className = "", triggerText, icon, 
   const menu = useRef<HTMLDivElement>(null);
   const initial = useRef(0);
   const [position, setPosition] = useState<ReturnType<typeof menuPosition>>(null);
-  const open = position !== null;
+  const open = position !== null && actions.length > 0;
   const count = actions.length;
   const separators = actions.filter(({ separator, danger }, index) => index > 0 && (separator || danger && !actions[index - 1].danger)).length;
 
   function show(last = false) {
+    if (!actions.length) return;
     initial.current = last ? actions.length - 1 : Math.max(0, actions.findIndex(({ current }) => current));
-    setPosition(menuPosition(trigger.current, count, separators, compact));
+    setPosition(menuPosition(trigger.current, count, separators));
   }
 
   function close(restoreFocus: boolean) {
@@ -47,27 +51,41 @@ export function ActionMenu({ label, actions, className = "", triggerText, icon, 
   }
 
   useEffect(() => {
+    if (count) return;
+    const frame = requestAnimationFrame(() => setPosition(null));
+    return () => cancelAnimationFrame(frame);
+  }, [count]);
+
+  useEffect(() => {
     if (!open) return;
     const panel = menu.current;
     const first = panel?.querySelectorAll("button")[initial.current];
     first?.focus({ preventScroll: true });
     if (panel && first) panel.scrollTop = Math.max(0, first.offsetTop + first.offsetHeight - panel.clientHeight);
-    function outside(event: PointerEvent) {
+    function outside(event: Event) {
       if (event.target instanceof Node && !panel?.contains(event.target) && !trigger.current?.contains(event.target)) setPosition(null);
     }
     function reposition(event: Event) {
       if (event.target instanceof Node && panel?.contains(event.target)) return;
-      setPosition(menuPosition(trigger.current, count, separators, compact));
+      setPosition(menuPosition(trigger.current, count, separators));
     }
     document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    const anchor = trigger.current;
+    const observer = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver(([entry]) => {
+      if (entry && !entry.isIntersecting) setPosition(null);
+    }) : undefined;
+    if (anchor) observer?.observe(anchor);
     window.addEventListener("resize", reposition);
     window.addEventListener("scroll", reposition, true);
     return () => {
       document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      observer?.disconnect();
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
     };
-  }, [open, count, separators, compact]);
+  }, [open, count, separators]);
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape" || event.key === "Tab") {
@@ -97,18 +115,22 @@ export function ActionMenu({ label, actions, className = "", triggerText, icon, 
       }}>
       {triggerText && <span>{triggerText}</span>}{icon ?? <Ellipsis size={16} aria-hidden="true" />}
     </button>
-    <WorkspaceTooltip anchor={trigger} text={open ? undefined : label} id={tooltip} />
-    {position && createPortal(<div ref={menu} id={id} role="menu" aria-label={label} className="studio-menu dp-action-menu" data-compact={compact || undefined}
+    <WorkspaceTooltip anchor={trigger} text={open ? undefined : tooltipText} id={tooltip} />
+    {open && position && createPortal(<div ref={menu} id={id} role="menu" aria-label={label} className="studio-menu dp-action-menu"
       style={{ left: position.left, top: position.top, width: position.width, maxHeight: position.maxHeight }} onKeyDown={navigate}>
-      {actions.map(({ id, label, run, icon, danger, separator, shortcut, current, disabled, reason }, index) => <div key={id ?? label}>
-        {index > 0 && (separator || danger && !actions[index - 1].danger) && <div role="separator" />}
-        <button type="button" tabIndex={-1} role="menuitem" aria-current={current || undefined} aria-keyshortcuts={shortcut} aria-disabled={disabled || undefined}
-          aria-describedby={disabled && reason ? `${tooltip}-reason-${index}` : undefined} title={disabled ? reason : undefined}
-          data-danger={danger || undefined} onClick={() => { if (!disabled) { close(true); run(); } }}>
-          {icon}<span>{label}</span>{shortcut && <kbd aria-hidden="true">{shortcut.replaceAll("+", " ")}</kbd>}
-        </button>
-        {disabled && reason && <span className="sr-only" id={`${tooltip}-reason-${index}`}>{reason}</span>}
-      </div>)}
+      {actions.map((entry, index) => {
+        const { id, label, run, icon, danger, separator, shortcut, current, disabled, reason } = entry;
+        return <div key={id ?? label}>
+          {index > 0 && (separator || danger && !actions[index - 1].danger) && <div role="separator" />}
+          <button type="button" tabIndex={-1} role="menuitem" aria-current={current || undefined} aria-keyshortcuts={shortcut} aria-disabled={disabled || undefined}
+            aria-describedby={disabled && reason ? `${tooltip}-reason-${index}` : undefined} title={disabled ? reason : undefined}
+            data-danger={danger || undefined} onClick={() => { if (!trigger.current?.getClientRects().length) { close(false); return; } if (!disabled && run) { close(true); run(); } }}>
+            {icon}<span>{label}</span>{shortcut && <kbd aria-hidden="true">{shortcut.replaceAll("+", " ")}</kbd>}
+            {"status" in entry && <small aria-hidden="true">{entry.status}</small>}
+          </button>
+          {disabled && reason && <span className="sr-only" id={`${tooltip}-reason-${index}`}>{reason}</span>}
+        </div>;
+      })}
     </div>, position.container)}
   </>;
 }

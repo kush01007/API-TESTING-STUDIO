@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Purpose: Validates and executes sandbox-only playground requests in Next.js development mode.
  */
 
@@ -16,6 +16,6 @@ export async function POST(request: Request): Promise<Response> {
 
   const result = await executeRequest(config.value);
   const status = { response: 200, "invalid-request": 400, "network-error": 502, timeout: 504 }[result.kind];
-  const redact = playgroundRedactor([config.value], secrets);
+  const redact = playgroundRedactor([config.value], secrets, result.kind === "response" ? [result] : []);
   return playgroundJson(result.kind === "response" ? redact.response(result) : { ...result, message: redact.text(result.message) }, status);
 }

@@ -5,12 +5,16 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/features/playground/workspace-controls";
 import { WorkspaceTooltip } from "@/features/playground/workspace-tooltip";
+import { ActionMenu } from "@/features/workbench/action-menu";
 import type { AccountIdentity } from "@/lib/auth";
 import { accountError, studioJsonHeaders } from "./account-client";
 import { withWorkbenchReturn } from "./workbench-return";
-import { AccountAvatar } from "./account-avatar";
+import { AccountAvatar, accountInitials } from "./account-avatar";
 
-export function AccountMenu({ user, beforeLeave, openSettings }: { user: AccountIdentity; beforeLeave?: () => boolean; openSettings?: () => void }) {
+export function AccountMenu({ user, beforeLeave, openSettings, workbench }: {
+  user: AccountIdentity; beforeLeave?: () => boolean; openSettings?: () => void;
+  workbench?: { openWorkspaceSettings: () => void; createWorkspace: () => void; reportError: (message: string) => void };
+}) {
   const menu = useRef<HTMLDetailsElement>(null);
   const summary = useRef<HTMLElement>(null);
   const tipId = useId();
@@ -34,12 +38,21 @@ export function AccountMenu({ user, beforeLeave, openSettings }: { user: Account
     try {
       const response = await fetch("/api/auth/logout", { method: "POST", headers: studioJsonHeaders });
       if (response.ok) { window.location.replace(withWorkbenchReturn("/login", Boolean(openSettings))); return; }
-      setError(await accountError(response));
+      (workbench?.reportError ?? setError)(await accountError(response));
     } catch {
-      setError("Could not contact the studio. Try again.");
+      (workbench?.reportError ?? setError)("Could not contact the studio. Try again.");
     }
     setPending(false);
   }
+
+  if (openSettings && workbench) return <ActionMenu label={`${user.name} account menu`} className="dp-account-menu"
+    triggerText={accountInitials(user.name)} tooltipText={`${user.name} · ${user.email}`}
+    actions={[
+      { label: "Account settings", run: openSettings },
+      { label: "Workspace settings", run: workbench.openWorkspaceSettings },
+      { label: "Create team workspace", run: workbench.createWorkspace },
+      { label: pending ? "Signing out…" : "Sign out", separator: true, disabled: pending, run: logout },
+    ]} />;
 
   return <details ref={menu} className="relative shrink-0" onToggle={(event) => setExpanded(event.currentTarget.open)} onBlur={(event) => {
     if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;

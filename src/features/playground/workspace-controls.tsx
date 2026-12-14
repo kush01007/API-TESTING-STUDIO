@@ -21,7 +21,7 @@ export function MethodTag({ method }: { method: string }) {
   return <span data-method={method} className="studio-method shrink-0 font-mono text-xs font-semibold">{method}</span>;
 }
 
-interface Choice<T extends string> { value: T; label: string; content?: ReactNode; danger?: boolean }
+interface Choice<T extends string> { value: T; label: string; content?: ReactNode; danger?: boolean; disabled?: boolean; reason?: string }
 
 function menuPosition(trigger: HTMLButtonElement | null, count: number, alignRight: boolean) {
   if (!trigger?.getClientRects().length) return null;
@@ -46,10 +46,12 @@ function Menu<T extends string>({ label, value, options, onChange, disabled, cla
   const menu = useRef<HTMLDivElement>(null);
   const initial = useRef(0);
   const [position, setPosition] = useState<ReturnType<typeof menuPosition>>(null);
-  const isOpen = position !== null;
+  const unavailable = Boolean(disabled || options.length === 0);
+  const isOpen = position !== null && !unavailable;
   const selected = options.find((option) => option.value === value);
 
   function open(reverse = false) {
+    if (unavailable) return;
     initial.current = Math.max(0, options.findIndex((option) => option.value === value));
     if (!selected && reverse) initial.current = options.length - 1;
     setPosition(menuPosition(trigger.current, options.length, action));
@@ -61,12 +63,18 @@ function Menu<T extends string>({ label, value, options, onChange, disabled, cla
   }
 
   useEffect(() => {
+    if (!unavailable) return;
+    const frame = requestAnimationFrame(() => setPosition(null));
+    return () => cancelAnimationFrame(frame);
+  }, [unavailable]);
+
+  useEffect(() => {
     if (!isOpen) return;
     const activeMenu = menu.current;
     const initialItem = activeMenu?.querySelectorAll("button")[initial.current];
     initialItem?.focus({ preventScroll: true });
     if (activeMenu && initialItem) activeMenu.scrollTop = Math.max(0, initialItem.offsetTop - activeMenu.clientHeight + initialItem.offsetHeight);
-    function outside(event: PointerEvent) {
+    function outside(event: Event) {
       if (event.target instanceof Node && !activeMenu?.contains(event.target) && !trigger.current?.contains(event.target)) setPosition(null);
     }
     function moved(event: Event) {
@@ -74,10 +82,19 @@ function Menu<T extends string>({ label, value, options, onChange, disabled, cla
       setPosition(menuPosition(trigger.current, options.length, action));
     }
     document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    // Kept-mounted tool panes may become hidden without a scroll or resize event.
+    const anchor = trigger.current;
+    const observer = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver(([entry]) => {
+      if (entry && !entry.isIntersecting) setPosition(null);
+    }) : undefined;
+    if (anchor) observer?.observe(anchor);
     window.addEventListener("resize", moved);
     window.addEventListener("scroll", moved, true);
     return () => {
       document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      observer?.disconnect();
       window.removeEventListener("resize", moved);
       window.removeEventListener("scroll", moved, true);
     };
@@ -110,9 +127,9 @@ function Menu<T extends string>({ label, value, options, onChange, disabled, cla
   return <>
     <button type="button" ref={trigger} aria-label={action ? label : `${label}: ${selected?.label ?? "Choose"}`} aria-haspopup="menu"
       aria-describedby={isOpen ? undefined : tipId}
-      aria-controls={position ? id : undefined} aria-expanded={position !== null} disabled={disabled || options.length === 0}
+      aria-controls={isOpen ? id : undefined} aria-expanded={isOpen} disabled={unavailable}
       className={`${action ? "studio-quiet" : "studio-control inline-flex cursor-pointer items-center gap-2 text-left enabled:hover:bg-hover"} ${className}`}
-      onClick={() => position ? close() : open()}
+      onClick={() => isOpen ? close() : open()}
       onKeyDown={(event) => {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
@@ -125,15 +142,18 @@ function Menu<T extends string>({ label, value, options, onChange, disabled, cla
       </>}
     </button>
     <WorkspaceTooltip anchor={trigger} text={isOpen || disabled ? undefined : action || !selected ? label : selected.label} id={tipId} />
-    {position && createPortal(<div ref={menu} id={id} role="menu" aria-label={label}
+    {isOpen && position && createPortal(<div ref={menu} id={id} role="menu" aria-label={label}
       style={{ left: position.left, top: position.top, width: position.width, maxHeight: position.height }}
       className="studio-menu fixed z-50 overflow-auto"
       onKeyDown={handleMenuKey}>
-      {options.map((option) => <button key={option.value} type="button" role={action ? "menuitem" : "menuitemradio"} aria-checked={action ? undefined : option.value === value} tabIndex={-1}
-        className={`flex min-h-8 w-full cursor-pointer items-center gap-2 rounded px-2 py-1 text-left text-[13px] hover:bg-hover focus:bg-hover aria-checked:font-semibold aria-checked:text-accent-ink ${option.danger ? "text-negative" : ""}`}
-        onClick={() => { onChange(option.value); close(true); }}
+      {options.map((option) => <button key={option.value} type="button" role={action ? "menuitem" : "menuitemradio"}
+        aria-checked={action ? undefined : option.value === value} aria-disabled={option.disabled || undefined}
+        aria-describedby={option.reason ? `${id}-reason-${option.value}` : undefined} title={option.reason} tabIndex={-1}
+        className={`flex min-h-8 w-full cursor-pointer items-center gap-2 rounded px-2 py-1 text-left text-[13px] hover:bg-hover focus:bg-hover aria-checked:font-semibold aria-checked:text-accent-ink aria-disabled:cursor-not-allowed aria-disabled:text-muted ${option.danger ? "text-negative" : ""}`}
+        onClick={() => { if (unavailable || !trigger.current?.getClientRects().length) { close(); return; } if (option.disabled) return; onChange(option.value); close(true); }}
       ><span className="min-w-0 flex-1 wrap-anywhere">{option.content ?? option.label}</span>
         {!action && option.value === value && <Check aria-hidden="true" size={14} className="shrink-0 text-accent-ink" />}
+        {option.reason && <span id={`${id}-reason-${option.value}`} className="sr-only">{option.reason}</span>}
       </button>)}
     </div>, position.container)}
   </>;

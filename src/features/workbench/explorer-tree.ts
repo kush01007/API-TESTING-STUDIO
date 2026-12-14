@@ -6,6 +6,19 @@ export type ExplorerRequest = { id: string; draft: ExplorerDraft };
 export type ExplorerFolder<T extends ExplorerRequest> = { id: string; name: string; pending?: boolean; children?: ExplorerFolder<T>[]; requests: T[] };
 export type ExplorerProject<T extends ExplorerRequest> = { id: string; name: string; requests?: T[]; folders: ExplorerFolder<T>[] };
 
+type CountedFolder = { requests: readonly unknown[]; children?: readonly CountedFolder[] };
+
+export function countExplorerResources(folders: readonly CountedFolder[], rootRequests = 0) {
+  let folderCount = folders.length;
+  let requestCount = rootRequests;
+  for (const folder of folders) {
+    const nested = countExplorerResources(folder.children ?? [], folder.requests.length);
+    folderCount += nested.folders;
+    requestCount += nested.requests;
+  }
+  return { folders: folderCount, requests: requestCount };
+}
+
 export type ExplorerRow<T extends ExplorerRequest> = { depth: number; parentId: string | null } &
   ({ kind: "folder"; id: string; item: ExplorerFolder<T> } | { kind: "request"; id: string; item: T });
 
@@ -51,4 +64,13 @@ export function explorerFolderPath<T extends { id: string; children: T[] }>(fold
     if (childPath.length) return [folder, ...childPath];
   }
   return [];
+}
+
+/** Resolve a toolbar destination from visible, authorized selection, never from an unrelated tab. */
+export function explorerCreationDestination<T extends ExplorerRequest>(rows: ExplorerRow<T>[], selection: ExplorerResourceRef[], focusedId?: string): string | undefined {
+  const selected = new Set(selection.map(({ id }) => id));
+  const focused = focusedId && selected.has(focusedId) ? focusedId : selection.at(-1)?.id;
+  const row = rows.find(({ id }) => id === focused);
+  if (!row || (row.kind === "folder" ? row.item.pending : row.item.draft.pending)) return undefined;
+  return row.kind === "folder" ? row.id : row.parentId ?? undefined;
 }

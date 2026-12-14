@@ -1,11 +1,12 @@
 /** Purpose: Tracks independent drafts and captured responses for open request tabs. */
 
+import type { JsonEditorSessionRef } from "@/features/playground/workspace-code";
 import type { RequestExecutionResult } from "@/engine/types/response.types";
 import type { ImportedOperation } from "@/lib/imports/openApiMapping";
 import { newRequestDraft, type DraftField, type RequestDraft } from "@/features/playground/request-draft";
 import { editorValues, savedRequestContent, type SavedDraft, type SavedRequest } from "@/features/workspace/workspace-data";
 
-export type RequestSection = "headers" | "params" | "body" | "auth";
+export type RequestSection = "headers" | "params" | "path" | "body" | "auth";
 export type ResponseSection = "body" | "headers" | "raw";
 
 export type RequestTab = {
@@ -17,6 +18,9 @@ export type RequestTab = {
   saveFailure?: { snapshot: string; message: string; field?: DraftField; revisionConflict?: string };
   imported?: ImportedOperation;
   requestSection?: RequestSection; responseSection?: ResponseSection;
+  responsePretty?: boolean;
+  /** In-memory editor state only, discarded with the open tab. */
+  bodyEditorSessionRef?: JsonEditorSessionRef;
   reply?: { result: RequestExecutionResult; revision: number; environment: string };
 };
 

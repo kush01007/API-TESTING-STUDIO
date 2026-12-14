@@ -4,16 +4,16 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { ArrowRight, Braces, ChevronRight, ClipboardPaste, Copy, FilePlus, FlaskConical, FolderKanban, FolderPlus, GitBranch, Layers, PanelLeftOpen, Plus, Scissors, Settings, ShieldCheck, Trash2, Upload, Waypoints, Workflow } from "lucide-react";
+import { ArrowRight, Braces, ChevronRight, CircleHelp, FlaskConical, GitBranch, Globe2, LayoutGrid, Moon, PanelLeftOpen, Plus, Settings2, ShieldCheck, Sun, Upload, Waypoints, Workflow } from "lucide-react";
 import { AccountSettings } from "@/features/account/account-settings";
-import { TeamSettings } from "@/features/workspace/team-settings";
+import { ManagementView } from "./management-view";
 import { AccountMenu } from "@/features/account/account-menu";
 import { Button, Dropdown, Notice } from "@/features/playground/workspace-controls";
 import { chooseTheme, currentTheme, subscribeToTheme, type ThemePreference } from "@/features/playground/workspace-theme";
 import { buildRequestDraft, exampleBody, newRequestDraft, registrationUrl, RequestDraftError, serializeRequestDraft, type RequestDraft } from "@/features/playground/request-draft";
-import { PlaygroundWorkflow, type WorkflowDraftActions } from "@/features/playground/playground-workflow";
+import { PlaygroundWorkflow, type WorkflowDraftActions } from "./workflow-view";
 import { REGRESSION_EXAMPLE_URL } from "@/features/playground/playground-regression";
-import { OpenApiImport, importedRequestValues } from "@/features/playground/openapi-import";
+import { OpenApiImport, importedRequestValues } from "./openapi-import";
 import { HTTP_METHODS } from "@/features/playground/playground-config";
 import { EnvironmentPanel, EnvironmentSelector } from "@/features/workspace/environment-panel";
 import { executePlaygroundRequest } from "@/features/playground/playground-request-client";
@@ -35,6 +35,7 @@ import { explorerFolderPath } from "./explorer-tree";
 import { WorkbenchProjects } from "./workbench-projects";
 import { isRequestTool, WorkbenchRequestTools } from "./request-tools";
 import { RequestEditor } from "./request-editor";
+import { RequestUtilityPanel, type UtilityTab } from "./request-utility";
 import { catalogRequestLocation, requestFolder, saveLocatedRequest } from "./request-location";
 import { useSavedTabRestore } from "./saved-tab-restore";
 import type { MenuAction } from "./action-menu";
@@ -69,12 +70,19 @@ function collectionPathOptions(folders: CollectionSummary[], prefix = ""): { id:
   });
 }
 
-const themeOptions = [{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }] as const;
+const themeOptions = [
+  { value: "system", label: "System", content: <span className="dp-theme-label"><Sun size={14} aria-hidden="true" /> <span>System</span></span> },
+  { value: "light", label: "Light", content: <span className="dp-theme-label"><Sun size={14} aria-hidden="true" /> <span>Light</span></span> },
+  { value: "dark", label: "Dark", content: <span className="dp-theme-label"><Moon size={14} aria-hidden="true" /> <span>Dark</span></span> },
+] as const;
 const nav = [
-  { id: "projects", label: "Projects", icon: FolderKanban }, { id: "request", label: "API Client", icon: Braces },
-  { id: "tests", label: "Tests", icon: FlaskConical }, { id: "chains", label: "Workflows", icon: Workflow },
-  { id: "environments", label: "Environments", icon: Layers }, { id: "openapi", label: "Import", icon: Upload },
-  { id: "settings", label: "Settings", icon: Settings },
+  { id: "projects", label: "Projects", icon: LayoutGrid },
+  { id: "request", label: "APIs", icon: Braces },
+  { id: "tests", label: "Testing", icon: FlaskConical },
+  { id: "chains", label: "Workflows", icon: Workflow },
+  { id: "environments", label: "Environments", short: "Envs", icon: Globe2 },
+  { id: "openapi", label: "Import", icon: Upload },
+  { id: "settings", label: "Manage", icon: Settings2 },
 ] as const;
 
 function authorizationLost(error: unknown) { return error instanceof WorkspaceRequestError && [401, 403].includes(error.status); }
@@ -123,15 +131,15 @@ export function Workbench(props: Entry) {
     return () => window.removeEventListener("focus", revalidate);
   });
 
-  return <ScopedWorkbench key={selected ?? "unavailable"} user={{ ...props.user, name }} account={props.account} googleEnabled={props.googleEnabled} accountNotice={props.notice} updateName={setName}
+  return <ScopedWorkbench key={selected ?? "unavailable"} user={{ ...props.user, name }} account={props.account ? { ...props.account, name } : null} googleEnabled={props.googleEnabled} accountNotice={props.notice} updateName={setName} development={props.development}
     workspace={workspace} workspaces={workspaces} initialProjectId={selected === props.initialWorkspace?.id && workspace?.role === props.initialWorkspace?.role ? props.initialProjectId : undefined}
     initialSection={selected === props.initialWorkspace?.id && workspace?.role === props.initialWorkspace?.role ? props.initialSection : "projects"}
     workspaceError={error} refreshWorkspaces={() => { void refresh(); }} chooseWorkspace={choose}
     createdWorkspace={(item) => { setWorkspaces((before) => [...before, item]); choose(item.id); }} />;
 }
 
-function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateName, workspace, workspaces, initialProjectId, initialSection, workspaceError, refreshWorkspaces, chooseWorkspace, createdWorkspace }: {
-  user: User; account: Settings["account"] | null; googleEnabled: boolean; accountNotice: string; updateName: (name: string) => void;
+function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateName, development, workspace, workspaces, initialProjectId, initialSection, workspaceError, refreshWorkspaces, chooseWorkspace, createdWorkspace }: {
+  user: User; account: Settings["account"] | null; googleEnabled: boolean; accountNotice: string; updateName: (name: string) => void; development: boolean;
   workspace?: WorkspaceSummary; workspaces: WorkspaceSummary[]; initialProjectId?: string; initialSection: WorkbenchSection;
   workspaceError: string; refreshWorkspaces: () => void; chooseWorkspace: (id: string) => void; createdWorkspace: (workspace: WorkspaceSummary) => void;
 }) {
@@ -155,12 +163,15 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   const [tabs, setTabs] = useState<RequestTab[]>([]);
   const [active, setActive] = useState<Record<string, string | undefined>>({});
   const [activeVersion, setActiveVersion] = useState(0);
+  const [createdFolder, setCreatedFolder] = useState<{ projectId: string; id: string }>();
   const activeRef = useRef(active);
   activeRef.current = active;
   const [browseFolders, setBrowseFolders] = useState<Record<string, string | undefined>>({});
-  const [teamSettingsOpened, setTeamSettingsOpened] = useState(initialSection === "settings");
+  const [managementOpened, setManagementOpened] = useState(initialSection === "settings" || initialSection === "account");
   const [teamDirty, setTeamDirty] = useState(false);
+  const [profileDirty, setProfileDirty] = useState(false);
   const [environmentDirty, setEnvironmentDirty] = useState(false);
+  const [environmentSaving, setEnvironmentSaving] = useState(false);
   const [importedTabs, setImportedTabs] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
   const [resourceClipboard, setResourceClipboard] = useState<{ workspaceId: string; projectId: string; mode: "move" | "copy"; resources: ExplorerResourceRef[] }>();
@@ -179,11 +190,13 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   const [layoutPref, setLayoutPref] = useLayoutPreference("panels", "split", (value) => value === "split" || value === "request-collapsed" || value === "response-collapsed");
   const [autoSave, setAutoSave] = useLayoutPreference("autoSave", defaultAutoSave, validAutoSave);
   const [maximized, setMaximized] = useState<"request-max" | "response-max">();
+  const [utility, setUtility] = useState<UtilityTab | null>(null);
   const [issues, setIssues] = useState<Record<string, EditorIssue | undefined>>({});
   const [titleEdit, setTitleEdit] = useState<{ id: string; value: string }>();
   const [naming, setNaming] = useState<Naming>();
   const [dialog, setDialog] = useState<{ config: WorkspaceDialogConfig; project?: ProjectSummary; folder?: string; collectionOptions?: { id: string; name: string }[] }>();
   const [choice, setChoice] = useState<Choice>();
+  const [help, setHelp] = useState(false);
   const [busy, setBusy] = useState(new Set<string>());
   const [writing, setWriting] = useState(false);
   const [autoWriting, setAutoWriting] = useState(false);
@@ -269,6 +282,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   }
 
   function go(view: WorkbenchSection, id = project?.id ?? projectId) {
+    if (naming && operation.current === "foreground") { report("Wait for the name change to finish, then try again."); return false; }
+    if (id !== project?.id && environmentSaving) { report("Wait for the environment save to finish.", true); return false; }
     if (id !== project?.id && environmentDirty && !window.confirm("Discard unsaved changes to the current environment?")) return false;
     if (namingDirty && !window.confirm("Discard the unsubmitted Explorer name?")) return false;
     if (id !== project?.id) setEnvironmentDirty(false);
@@ -276,10 +291,19 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     openRead.current?.abort();
     setLoading(undefined);
     if (id) setVisitedProjects((before) => before.has(id) ? before : new Set([...before, id]));
-    if (view === "settings") setTeamSettingsOpened(true);
-    setProjectId(id); setSection(view); setSearch(""); setNaming(undefined); setDrawerOpen(false); setStatus(undefined);
+    if (view === "settings" || view === "account") setManagementOpened(true);
+    setCreatedFolder(undefined); setProjectId(id); setSection(view); setSearch(""); setNaming(undefined); setDrawerOpen(false); setStatus(undefined);
     history.replaceState(null, "", workspaceLocation(new URL(location.href), workspaceId, id, view));
     return true;
+  }
+
+  function closeUtility() {
+    setUtility(null);
+    requestAnimationFrame(() => {
+      const responseTools = shell.current?.querySelector<HTMLButtonElement>('button[aria-label="Response tools"]');
+      const selectedTool = shell.current?.querySelector<HTMLButtonElement>('nav[aria-label="Request tools"] button[aria-current="page"]');
+      (responseTools?.getClientRects().length ? responseTools : selectedTool)?.focus({ preventScroll: true });
+    });
   }
 
   function onToolAccessError(status: number) {
@@ -314,7 +338,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     const next = { ...activeRef.current, [tab.projectId]: tab.id };
     activeRef.current = next;
     setActive(next);
-    if (source !== "restore") setActiveVersion((version) => version + 1);
+    if (source !== "restore") { setCreatedFolder(undefined); setActiveVersion((version) => version + 1); }
     if (source === "explorer") return;
     setSearch("");
     if (source === "restore" || !tab.savedId) return;
@@ -322,7 +346,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     if (owner) revealFolder(owner, requestFolder(owner.collections, tab.savedId));
   }
   function put(tab: RequestTab, source?: "editor" | "explorer") {
-    setTabs((before) => before.some(({ id }) => id === tab.id) ? before : [...before, tab]);
+    const opened = { ...tab, bodyEditorSessionRef: { current: null } };
+    setTabs((before) => before.some(({ id }) => id === tab.id) ? before : [...before, opened]);
     activate(tab, source);
   }
   function patch(id: string, apply: (tab: RequestTab) => RequestTab) {
@@ -354,7 +379,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     open: { ids: currentTabs.flatMap(({ savedId }) => savedId ? [savedId] : []), activeId: current?.savedId },
     onRestore: (restored, activeId) => {
       if (!restored.length) return;
-      setTabs((before) => [...before, ...restored.filter((tab) => !before.some(({ savedId }) => savedId === tab.savedId))]);
+      const opened = restored.map((tab) => ({ ...tab, bodyEditorSessionRef: { current: null } }));
+      setTabs((before) => [...before, ...opened.filter((tab) => !before.some(({ savedId }) => savedId === tab.savedId))]);
       const selected = restored.find(({ savedId }) => savedId === activeId) ?? restored.at(-1)!;
       if (!activeRef.current[selected.projectId]) activate(selected, "restore");
     },
@@ -412,6 +438,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     else if (field && field !== "timeout") {
       patch(tab.id, (next) => ({ ...next, requestSection: field }));
       setPanelLayout("split");
+      if (section === "tests" || section === "regression") go("request");
     }
   }
 
@@ -537,7 +564,9 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
       const next = currentTabs.filter(({ id }) => !ids.includes(id)).at(-1);
       if (next) activate(next);
       else {
-        setActive((before) => ({ ...before, [current.projectId]: undefined }));
+        const nextActive = { ...activeRef.current, [current.projectId]: undefined };
+        activeRef.current = nextActive;
+        setActive(nextActive);
         setActiveVersion((version) => version + 1);
       }
     }
@@ -558,7 +587,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
         : "The Explorer has an unsubmitted name." });
   }
   function chooseWorkspaceSafely(id: string) {
-    if (id !== workspaceId && (!(environmentDirty || teamDirty) || window.confirm("Discard unsaved environment and workspace settings?"))) guard(tabs.map(({ id }) => id), () => chooseWorkspace(id), true);
+    if (environmentSaving) { report("Wait for the environment save to finish.", true); return; }
+    if (id !== workspaceId && (!(environmentDirty || teamDirty || profileDirty) || window.confirm("Discard unsaved environment and settings changes?"))) guard(tabs.map(({ id }) => id), () => chooseWorkspace(id), true);
   }
   function reveal(...ids: string[]) {
     setCollapsed((before) => new Set([...before].filter((id) => !ids.includes(id))));
@@ -582,24 +612,26 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   }
   function cancelTitle(focus: boolean) {
     setTitleEdit(undefined);
-    if (focus) requestAnimationFrame(() => document.getElementById("dp-rename-current-request")?.focus());
+    if (focus && current) requestAnimationFrame(() => {
+      if (activeRef.current[current.projectId] === current.id) document.getElementById("dp-rename-current-request")?.focus();
+    });
   }
   const titleName: NameEditor | null = current && titleEdit?.id === current.id ? {
-    pending: writing,
+    pending: writing || autoWriting,
     input: { value: titleEdit.value, change: (value) => setTitleEdit({ id: current.id, value }) },
-    commit: (value) => {
+    commit: (value, restoreFocus = true) => {
       if (!canEdit || operation.current) return;
       let name: string;
       try { name = nameOf(value); }
       catch (problem) { report(message(problem, "Could not rename the draft."), true); return; }
       const { id, projectId, savedId, folderId, saved } = current;
-      if (!savedId || !saved) { patch(id, (tab) => ({ ...tab, name })); cancelTitle(true); return; }
-      if (name === saved.name) { cancelTitle(true); return; }
+      if (!savedId || !saved) { patch(id, (tab) => ({ ...tab, name })); cancelTitle(restoreFocus); return; }
+      if (name === saved.name) { cancelTitle(restoreFocus); return; }
       void write(async () => {
         const renamed = await renameWorkspaceRequest(workspaceId, { projectId, collectionId: folderId ?? null, requestId: savedId }, name, saved.revision, true);
         patch(id, (tab) => renamePersistedTab(tab, name, renamed));
         catalog.rememberRequest(projectId, folderId ?? null, { id: savedId, name, method: saved.content?.method ?? null, incomplete: !saved.content });
-        catalog.refresh(); cancelTitle(true);
+        catalog.refresh(); cancelTitle(restoreFocus);
       }).catch((problem) => report(message(problem, "Could not rename the request."), true));
     }, cancel: cancelTitle,
   } : null;
@@ -693,7 +725,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     setNaming(undefined);
     if (focus && target) requestAnimationFrame(() => document.getElementById(target)?.focus());
   }
-  function commitName(value: string) {
+  function commitName(value: string, restoreFocus = true) {
     if (!naming || !canEdit || operation.current) return;
     const edit = naming;
     const owner = edit.kind === "project" ? catalog.projects?.find(({ id }) => id === edit.id) : project;
@@ -701,6 +733,10 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     let name: string;
     try { name = nameOf(value); }
     catch (problem) { report(message(problem, "Enter a valid name."), true); return; }
+    const existingName = edit.kind === "project" ? owner.name : edit.kind === "rename-folder"
+      ? allCollections(owner).find(({ id }) => id === edit.id)?.name
+      : edit.kind === "rename-request" ? [...owner.requests, ...allCollections(owner).flatMap(({ requests }) => requests)].find(({ id }) => id === edit.id)?.name : undefined;
+    if (existingName === name) { closeNaming(restoreFocus); return; }
     if (edit.kind === "new-request") {
       const temporaryId = crypto.randomUUID();
       const collectionId = edit.folderId ?? null;
@@ -734,6 +770,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
           { projectId: owner.id, parentCollectionId: edit.parentCollectionId, name });
         catalog.rememberCollection(owner.id, { id: saved.id, name, parentCollectionId: saved.parentCollectionId, children: [], requests: [], pending: true }, temporaryId);
         reveal(owner.id, ...(saved.parentCollectionId ? [saved.parentCollectionId] : []), saved.id);
+        setCreatedFolder({ projectId: owner.id, id: saved.id });
+        setActiveVersion((version) => version + 1);
         catalog.refresh(); report("Folder created.");
       }).catch((problem) => {
         catalog.forgetCollection(owner.id, temporaryId);
@@ -761,7 +799,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
         catalog.rememberRequest(owner.id, folder, { ...summary, name });
         setTabs((before) => before.map((tab) => tab.savedId === edit.id ? renamePersistedTab(tab, name, renamed) : tab));
       }
-      catalog.refresh(); closeNaming(true); report("Name updated.");
+      catalog.refresh(); closeNaming(restoreFocus); report("Name updated.");
     }).catch((problem) => report(message(problem, "Could not update the name."), true));
   }
 
@@ -835,15 +873,15 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     const clipboardMatches = resourceClipboard?.workspaceId === workspaceId && resourceClipboard?.projectId === project.id;
     const actions: MenuAction[] = [];
     if (canManage) actions.push(
-      { label: "Cut", icon: <Scissors aria-hidden />, shortcut: "Ctrl+X", run: () => setResourceClipboardAction("cut", resources, destinationId) },
-      { label: "Copy", icon: <Copy aria-hidden />, shortcut: "Ctrl+C", run: () => setResourceClipboardAction("copy", resources, destinationId) },
-      ...(clipboardMatches ? [{ label: "Paste", icon: <ClipboardPaste aria-hidden />, shortcut: "Ctrl+V", run: () => setResourceClipboardAction("paste", [], destinationId) }] : []),
+      { label: "Cut", shortcut: "Ctrl+X", run: () => setResourceClipboardAction("cut", resources, destinationId) },
+      { label: "Copy", shortcut: "Ctrl+C", run: () => setResourceClipboardAction("copy", resources, destinationId) },
+      ...(clipboardMatches ? [{ label: "Paste", shortcut: "Ctrl+V", run: () => setResourceClipboardAction("paste", [], destinationId) }] : []),
       { label: "Duplicate", separator: true, run: () => { void performExplorerOperation("duplicate", resources, null).catch(() => {}); } },
       { label: "Move to…", run: () => moveResourcesToDestination(resources) },
       { label: "Move to project root", disabled: resources.every(({ kind, id }) => kind === "folder"
         ? project.collections.some((folder) => folder.id === id) : project.requests.some((request) => request.id === id)),
         reason: "These resources are already at the project root.", run: () => { void performExplorerOperation("move", resources, null).catch(() => {}); } },
-      { label: resources.length === 1 ? "Delete" : `Delete ${resources.length} resources`, icon: <Trash2 aria-hidden />, shortcut: "Delete", danger: true, run: () => {
+      { label: resources.length === 1 ? "Delete" : `Delete ${resources.length} resources`, shortcut: "Delete", danger: true, run: () => {
         const tabIds = accessible.filter(({ savedId }) => savedId && descendantRequestIds(project, resources).includes(savedId)).map(({ id }) => id);
         guard(tabIds, () => { void performExplorerOperation("delete", resources, null).catch(() => {}); });
       } },
@@ -876,7 +914,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
       const snapshots = items.map(({ id, name, folder }) => {
         const tab = accessible.find((item) => item.id === id);
         const owner = tab && catalog.projects?.find(({ id }) => id === tab.projectId);
-        if (!tab || (folder !== null && (!owner || !allCollections(owner).some(({ id }) => id === folder)))) {
+        if (!tab || !owner || (folder !== null && !allCollections(owner).some(({ id }) => id === folder))) {
           throw new Error("Choose an available folder for each request.");
         }
         return { tab, name: nameOf(name), folder, draft: serializeRequestDraft(tab.draft) };
@@ -893,7 +931,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     });
   }
   function createWorkspace() {
-    if ((environmentDirty || teamDirty) && !window.confirm("Discard unsaved environment and workspace settings?")) return;
+    if (environmentSaving) { report("Wait for the environment save to finish.", true); return; }
+    if ((environmentDirty || teamDirty || profileDirty) && !window.confirm("Discard unsaved environment and settings changes?")) return;
     guard(tabs.map(({ id }) => id), () => setDialog({ config: {
       title: "Create team workspace", action: "Create workspace", name: "",
       run: async (name) => { const next = await teamRequest<WorkspaceSummary>("teams", "POST", { name }); createdWorkspace(next); },
@@ -916,34 +955,42 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     }),
   };
   const projectNaming = naming?.kind === "project" ? {
-    input: { value: naming.value, change: (value: string) => setNaming({ ...naming, value }) }, commit: commitName, cancel: closeNaming,
+    input: { value: naming.value, change: (value: string) => setNaming({ ...naming, value }) }, commit: commitName, cancel: closeNaming, pending: writing || autoWriting,
   } : null;
   function mayLeaveWorkbench() {
+    if (environmentSaving) { report("Wait for the environment save to finish.", true); return false; }
     if (operation.current) { report("Wait for the workspace change to finish, then try again."); return false; }
-    return !(modified.length || namingDirty || environmentDirty || teamDirty) ||
+    return !(modified.length || namingDirty || environmentDirty || teamDirty || profileDirty) ||
       window.confirm("Leave this workbench and discard your unsaved changes?");
   }
   const tool = isRequestTool(section) ? section : undefined;
   const editor = tool !== undefined;
   const autoSaveTabs = accessible.filter((tab) => titleEdit?.id !== tab.id);
   useAutoSave({ tabs: autoSaveTabs, editor: editor ? current : undefined, preference: autoSave,
-    blocked: !canEdit || writing || autoWriting || Boolean(dialog || choice), save: saveAutomatically });
+    blocked: !canEdit || writing || autoWriting || Boolean(dialog || choice || naming || (editor && current && titleEdit?.id === current.id)), save: saveAutomatically });
   const writeInProgress = writing || autoWriting;
-  useUnsavedPage(Boolean(modified.length || savingRequest || namingDirty || writeInProgress || environmentDirty || teamDirty));
+  useUnsavedPage(Boolean(modified.length || savingRequest || namingDirty || writeInProgress || environmentSaving || environmentDirty || teamDirty || profileDirty));
   const saveAllReason = writeInProgress ? "Wait for the current save to finish." : !saveAllTabs.length
     ? "There are no modified saved requests. Use Save to name and place a new request." : undefined;
-  const viewLabel = section === "account" ? "Account settings" : section === "regression" ? "Regression" : nav.find(({ id }) => id === section)?.label;
+  const viewLabel = section === "account" ? "Account settings" : section === "regression" ? "Regression" : section === "request" ? "API Client" :
+    section === "settings" ? "Workspace settings" : nav.find(({ id }) => id === section)?.label;
+  const footerScope = [workspace?.name, editor ? environments.summary?.name : undefined].filter(Boolean).join(" · ");
   const explorerLabel = drawerOpen ? "open" : explorerMode;
   const layout = maximized ?? layoutPref;
   const openProject = (id: string) => go("request", id);
   const workspaceChoices = workspaces.map(({ id, name, type }) => ({ value: id, label: type === "PERSONAL" ? `${name} (private)` : name }));
+  function collapseExplorerFolders() {
+    if (!project) return;
+    setSearch("");
+    setCollapsed((before) => new Set([...before, ...allCollections(project).map(({ id }) => id)]));
+  }
 
   return <div className="dp-shell dp-integrated" ref={shell} onKeyDown={(event) => {
-    if (event.key === "Escape" && drawerOpen && !event.defaultPrevented && !dialog && !choice) {
+    if (event.key === "Escape" && drawerOpen && !event.defaultPrevented && !dialog && !choice && !help) {
       setDrawerOpen(false); document.getElementById("dp-show-explorer")?.focus();
     }
   }}>
-    <WorkbenchShortcuts enabled={!dialog && !choice} editor={editor} find={showExplorer} save={save} saveAll={saveAll} send={send} />
+    <WorkbenchShortcuts enabled={!dialog && !choice && !help} editor={editor} find={showExplorer} save={save} saveAll={saveAll} send={send} />
     <header className="dp-header">
       <div className="dp-brand"><span className="dp-brand-mark"><Waypoints size={19} strokeWidth={2.1} /></span><strong>API Testing <span>Studio</span></strong></div>
       <nav className="dp-scope" aria-label="Workspace path" data-request-path={Boolean(editor && project)}>
@@ -971,7 +1018,9 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
               else {
                 openRead.current?.abort();
                 setLoading(undefined);
-                setActive((before) => ({ ...before, [project.id]: undefined }));
+                const nextActive = { ...activeRef.current, [project.id]: undefined };
+                activeRef.current = nextActive;
+                setActive(nextActive);
                 setActiveVersion((version) => version + 1);
                 showExplorer();
               }
@@ -988,19 +1037,23 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
           reason={!canEdit ? "An editor role is required." : writeInProgress ? "Wait for the workspace change to finish."
             : !catalog.projects ? "Wait for projects to load." : undefined} onClick={createProject}><Plus size={16} /></ActionButton>
         <Dropdown label="Theme" value={theme} options={themeOptions} onChange={chooseTheme} className="dp-theme" />
-        <AccountMenu user={user} openSettings={() => go("account")} beforeLeave={mayLeaveWorkbench} />
+        <AccountMenu user={user} openSettings={() => go("account")} beforeLeave={mayLeaveWorkbench} workbench={{
+          openWorkspaceSettings: () => go("settings"), createWorkspace, reportError: (error) => report(error, true),
+        }} />
       </div>
     </header>
     <div className="dp-workbench" style={{ "--dp-explorer-width": `${explorerWidth}px` } as CSSProperties} data-explorer={editor ? explorerLabel : "closed"}>
       <nav className="dp-rail" aria-label="Studio navigation">
-        {nav.filter(({ id }) => id !== "settings" || workspace?.type === "TEAM").map(({ id, label, icon: Icon }) =>
-          <Button key={id} variant="quiet" className="dp-rail-item" title={label} aria-label={label}
-            aria-current={section === id || id === "tests" && section === "regression" ? "page" : undefined}
-            onClick={() => go(id)}><Icon size={18} strokeWidth={1.75} /><span>{id === "request" ? "APIs" : id === "environments" ? "Variables" : label}</span></Button>)}
+        {nav.map(({ id, label, icon: Icon, ...entry }) => {
+          const selected = section === id || id === "settings" && section === "account" || id === "tests" && section === "regression";
+          return <Button key={id} variant="quiet" className="dp-rail-item" title={label} aria-label={label} aria-current={selected ? "page" : undefined}
+            onClick={() => go(id)}><Icon size={18} strokeWidth={1.75} aria-hidden="true" /><span>{"short" in entry ? entry.short : label}</span></Button>;
+        })}
+        <Button variant="quiet" className="dp-rail-item dp-help" title="Help" aria-label="Help" onClick={() => setHelp(true)}><CircleHelp size={17} aria-hidden="true" /></Button>
       </nav>
       {editor && <>
         <div className="dp-explorer-wrap">
-          <Explorer key={project?.id} canEdit={canEdit && !writeInProgress} project={tree} active={current?.savedId} selectionVersion={activeVersion} search={search} setSearch={setSearch}
+          <Explorer key={project?.id} canEdit={canEdit && !writeInProgress} project={tree} active={current?.savedId} selectionVersion={activeVersion} createdFolder={createdFolder?.projectId === project?.id ? createdFolder?.id : undefined} search={search} setSearch={setSearch}
             collapsed={collapsed} toggle={(id) => {
               setCollapsed((before) => before.has(id) ? new Set([...before].filter((key) => key !== id)) : new Set([...before, id]));
             }} clickRequest={(id) => { void open(id, project, "explorer"); }}
@@ -1019,12 +1072,12 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
                   ? [{ label: "Paste into project root", shortcut: "Ctrl+V", separator: true, run: () => setResourceClipboardAction("paste", [], null) }] : []),
               ] : []),
             ]}
-            refresh={() => { catalog.refresh(); refreshWorkspaces(); }}
-            collapseAll={() => { if (project) { setSearch(""); setCollapsed((before) => new Set([...before, ...allCollections(project).map(({ id }) => id)])); } }}
             explorerActions={[
               ...(project?.collections.length ? [
                 { label: "Expand all folders", run: () => { setSearch(""); reveal(project.id, ...allCollections(project).map(({ id }) => id)); } },
+                { label: "Collapse all folders", run: collapseExplorerFolders },
               ] : []),
+              { label: "Refresh Explorer", run: () => { catalog.refresh(); refreshWorkspaces(); } },
               { label: "Hide Explorer", run: () => { setDrawerOpen(false); setExplorerMode("closed"); report("Explorer hidden.", false, showExplorer); requestAnimationFrame(() => document.getElementById("dp-show-explorer")?.focus()); } },
             ]}
             projectActions={[
@@ -1039,8 +1092,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
               ] : []), { label: "All projects", separator: true, run: () => go("projects") },
             ]}
             folderActions={(folder) => canEdit && project ? [
-              { label: "New request", icon: <FilePlus aria-hidden />, run: () => startNaming({ kind: "new-request", folderId: folder.id }) },
-              { label: "New folder", icon: <FolderPlus aria-hidden />, run: () => startNaming({ kind: "new-folder", parentCollectionId: folder.id }) },
+              { label: "New request", run: () => startNaming({ kind: "new-request", folderId: folder.id }) },
+              { label: "New folder", run: () => startNaming({ kind: "new-folder", parentCollectionId: folder.id }) },
               { label: "Rename folder", shortcut: "F2", run: () => startNaming({ kind: "rename-folder", id: folder.id }) },
             ] : []}
             requestActions={(item) => [
@@ -1074,14 +1127,16 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
                 createReason={!canEdit ? "An editor role is required." : writeInProgress ? "Wait for the workspace change to finish." : undefined} />}
             </div>
             {loading && <div role="status" className="dp-result-notice">Loading saved request…</div>}
-            {editor && current && project ? <RequestEditor key={current.id} tab={current} update={update} issue={issues[current.id]} naming={titleName}
+            {editor && current && project ? <RequestEditor key={current.instance} tab={current} update={update} issue={issues[current.id]} naming={titleName}
               rename={() => renameTitle(current.id)} save={save} saveAll={saveAll} saveAllReason={saveAllReason}
               send={() => { void send(); }} busy={busy.has(current.id)} saving={savingRequest === current.id}
               writeInProgress={writeInProgress} readOnly={writing}
               canEdit={canEdit} environments={environments} stale={replyIsStale(current, environmentKey)} split={split} setSplit={setSplit}
               layout={layout} setLayout={setPanelLayout} view={tool!} navigate={go} addToChain={addToChain}
+              setUtility={setUtility}
               selectRequest={(requestSection) => patch(current.id, (tab) => ({ ...tab, requestSection }))}
-              selectResponse={(responseSection) => patch(current.id, (tab) => ({ ...tab, responseSection }))} /> : <Blank title={project ? "No request open" : catalog.pending && workspace ? "Loading projects…" : projectId ? "Project unavailable" : "Choose a project"}
+              selectResponse={(responseSection) => patch(current.id, (tab) => ({ ...tab, responseSection }))}
+              setResponsePretty={(responsePretty) => patch(current.id, (tab) => ({ ...tab, responsePretty }))} /> : <Blank title={project ? "No request open" : catalog.pending && workspace ? "Loading projects…" : projectId ? "Project unavailable" : "Choose a project"}
               action={project ? canEdit && <div className="flex flex-wrap justify-center gap-2"><Button variant="primary" onClick={() => createRequest()}>New request</Button>
                 <Button onClick={() => createRequest("Sandbox registration", undefined, true)}>Open sandbox example</Button></div>
                 : <Button variant="primary" onClick={() => go("projects", "")}>Browse projects <ArrowRight size={14} /></Button>}>
@@ -1093,50 +1148,61 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
               environment={tab.projectId === project?.id ? scopedEnvironment : undefined}
               ready={tab.projectId === project?.id && environments.runnable} readOnly={!canEdit || writing}
               onLoadExample={loadRegressionExample} onAccessError={onToolAccessError} />)}
+            {utility && current && project && <RequestUtilityPanel tab={utility} select={setUtility} environment={environments.active}
+              close={closeUtility} showTests={() => go("tests")} />}
           </div>
-        {!scopeBlocked && catalog.projects?.filter(({ id }) => visitedProjects.has(id)).map((owner) => <div className="dp-page-host dp-integrated-page dp-integrated-workflow"
+        {!scopeBlocked && catalog.projects?.filter(({ id }) => visitedProjects.has(id)).map((owner) => <div className="dp-page-host dp-recovered-page dp-integrated-workflow"
           key={owner.id} hidden={section !== "chains" || owner.id !== project?.id}>
-          {owner.id === project?.id && <EnvironmentSelector catalog={environments} manage={() => go("environments")} />}
-          <PlaygroundWorkflow ref={(handle) => { if (handle) chains.current.set(owner.id, handle); else chains.current.delete(owner.id); }}
+          <PlaygroundWorkflow environmentControls={owner.id === project?.id ? <EnvironmentSelector catalog={environments} manage={() => go("environments")} /> : undefined} ref={(handle) => { if (handle) chains.current.set(owner.id, handle); else chains.current.delete(owner.id); }}
             workspaceId={workspaceId} readOnly={!canEdit || writing} environmentPending={owner.id !== project?.id || !environments.runnable}
+            savedRequests={[...owner.requests, ...allCollections(owner).flatMap((folder) => folder.requests)].map((request) => ({ value: request.id, label: `${request.method ?? "Request"} ${request.name}` }))}
+            addSaved={async (id) => {
+              if (!canEdit || writing || owner.id !== project?.id) throw new Error("Select this project's workflow before adding a request.");
+              const saved = await locateWorkspaceRequest(workspaceId!, owner.id, id);
+              const chain = chains.current.get(owner.id);
+              if (!chain) throw new Error("This workflow is no longer open.");
+              chain.appendRequest(buildRequestDraft(tabFromSaved(owner.id, saved).draft), saved.name);
+            }}
             environment={owner.id === project?.id ? scopedEnvironment : undefined}
             scopeKey={JSON.stringify([workspaceId, owner.id, owner.id === project?.id ? environmentKey : ""])} onAccessError={onToolAccessError} />
         </div>)}
         {section === "chains" && !project && <Blank title={catalog.pending ? "Loading projects…" : "Choose a project"}
           action={<Button onClick={() => go("projects", "")}>Browse projects</Button>}>Select a project to configure a workflow.</Blank>}
-        <div className="dp-page-host dp-integrated-page" hidden={section !== "environments"}>
+        <div className="dp-page-host" hidden={section !== "environments"}>
           <EnvironmentPanel key={project?.id ?? "none"} workspaceId={workspaceId} projectId={project?.id} projectName={project?.name}
-            catalog={environments} readOnly={!canEdit || writing} onDirty={setEnvironmentDirty}
+            catalog={environments} readOnly={!canEdit || writing} onDirty={setEnvironmentDirty} onSaving={setEnvironmentSaving} workbench
             projectCount={catalog.projects?.length} projectLoading={catalog.pending} projectError={catalog.error}
             chooseProject={() => go("projects", "")} createProject={canEdit ? createProject : undefined}
             retryProjects={() => { catalog.refresh(); refreshWorkspaces(); }} onAccessError={onToolAccessError} />
         </div>
         {!scopeBlocked && catalog.projects?.filter(({ id }) => visitedProjects.has(id)).map((owner) => <div
-          className="dp-page-host dp-integrated-page" key={`import-${owner.id}`} hidden={section !== "openapi" || project?.id !== owner.id}>
-          <OpenApiImport readOnly={!canEdit || writing} onApply={applyOperation} onReview={reviewImport} onAccessError={onToolAccessError} />
+          className="dp-page-host dp-recovered-page" key={`import-${owner.id}`} hidden={section !== "openapi" || project?.id !== owner.id}>
+          <OpenApiImport projectName={owner.name} readOnly={!canEdit || writing} onApply={applyOperation} onReview={reviewImport} onAccessError={onToolAccessError} />
         </div>)}
-        {workspace?.type === "TEAM" && teamSettingsOpened && !scopeBlocked && <div className="dp-page-host dp-integrated-page" hidden={section !== "settings"}>
-          <TeamSettings workspace={workspace} changed={refreshWorkspaces} exited={refreshWorkspaces}
-            embedded onDirty={setTeamDirty} onAccessError={onToolAccessError} />
+        {managementOpened && <div className="dp-page-host" hidden={section !== "settings" && section !== "account"}>
+          <ManagementView accountPage={section === "account"} workspace={scopeBlocked ? undefined : workspace} account={account}
+            accountProps={{ googleEnabled, notice: accountNotice, beforeLeave: mayLeaveWorkbench, onNameChange: updateName, onDirty: setProfileDirty }}
+            changed={refreshWorkspaces} onTeamDirty={setTeamDirty} onAccessError={onToolAccessError} retryAccount={() => router.refresh()}
+            editorSettings={<AutoSaveSettings preference={autoSave} change={setAutoSave} />}
+            appearance={<div className="dp-settings-detail"><Dropdown label="Color theme" value={theme} options={themeOptions} onChange={chooseTheme} />
+              <p>System follows your device’s color scheme.</p></div>} />
         </div>}
-        {section === "settings" && workspace?.type !== "TEAM" && <Blank title="Choose a team workspace"
-          action={<Button onClick={() => go("account")}>Account settings</Button>}>Select a team to manage its membership and settings.</Blank>}
-        <div className="dp-page-host dp-integrated-page" hidden={section !== "account"}>
-          {account ? <AccountSettings account={account} googleEnabled={googleEnabled} notice={accountNotice}
-            embedded beforeLeave={mayLeaveWorkbench} onNameChange={updateName} editorSettings={<AutoSaveSettings preference={autoSave} change={setAutoSave} />} /> :
-            <><Notice tone="error" action={<Button onClick={() => router.refresh()}>Retry</Button>}>Account details are temporarily unavailable.</Notice>
-              <AutoSaveSettings preference={autoSave} change={setAutoSave} /></>}
-        </div>
         {section === "openapi" && !project && <Blank title={catalog.pending ? "Loading projects…" : "Choose a project"}
           action={<Button onClick={() => go("projects", "")}>Browse projects</Button>}>Select a project for the imported draft.</Blank>}
       </main>
     </div>
-    <footer className="dp-footer"><span><ShieldCheck size={13} />Local sandbox execution</span>
-      <div>{modified.length > 0 && <span>{modified.length} unsaved {modified.length === 1 ? "tab" : "tabs"}</span>}
-        <span className="dp-footer-scope">{environments.summary?.name ?? workspace?.name}</span><span><GitBranch size={12} />{workspace?.role === "VIEWER" ? "Viewer · Read-only" : viewLabel}</span></div>
+    <footer className="dp-footer"><span><ShieldCheck size={13} aria-hidden="true" />{development ? "Local sandbox execution" : "Execution unavailable"}</span>
+      <div className="min-w-0">{modified.length > 0 && <span>{modified.length} unsaved {modified.length === 1 ? "tab" : "tabs"}</span>}
+        {footerScope && <span className="dp-footer-scope min-w-0 overflow-hidden" title={footerScope}>{footerScope}</span>}
+        {workspace?.role === "VIEWER" && <span className="dp-footer-role" title="Viewer · Read-only">Read-only</span>}
+        <span><GitBranch size={12} aria-hidden="true" />{viewLabel}</span></div>
     </footer>
+    {help && <Dialog title="About API Testing Studio" close={() => setHelp(false)} restoreFocus
+      description="Build and test API requests in your workspace. In the API client, use Ctrl K to find requests, Ctrl Enter to send, Ctrl S to save and Ctrl Shift S to save all modified saved requests.">
+      <div className="dp-dialog-actions"><Button data-initial-focus onClick={() => setHelp(false)}>Done</Button></div>
+    </Dialog>}
     {dialog && <WorkspaceDialog dialog={dialog.config} collections={dialog.collectionOptions ?? (dialog.project ? allCollections(dialog.project) : [])} initialCollection={dialog.folder ?? null}
-      collectionLabel="Folder" onClose={() => setDialog(undefined)} />}
+      collectionLabel="Destination folder" appearance="workbench" onClose={() => setDialog(undefined)} />}
     {choice && <DraftDecision choice={choice} tabs={modified.map((tab) => accessible.find(({ id }) => id === tab.id) ?? tab)} projects={catalog.projects ?? []} titleEdit={titleEdit} canEdit={canEdit}
       close={() => setChoice(undefined)} save={saveClosing} />}
   </div>;
@@ -1154,7 +1220,8 @@ function WorkbenchShortcuts({ enabled, editor, find, save, saveAll, send }: {
       if (!editor) return;
       if (event.key.toLowerCase() === "k") { event.preventDefault(); find(); }
       if (event.key.toLowerCase() === "s") { event.preventDefault(); save(); }
-      if (event.key === "Enter" && !(event.target instanceof Element && event.target.closest(".cm-editor, textarea, [role='separator']"))) {
+      if (event.key === "Enter" && event.target instanceof Element &&
+        event.target.closest(".dp-active-editor") && !event.target.closest(".cm-editor, textarea, [role='separator']")) {
         event.preventDefault(); void send();
       }
     }
@@ -1172,15 +1239,11 @@ function DraftDecision({ choice, tabs, projects, titleEdit, canEdit, close, save
   const [pending, setPending] = useState(false);
   const submitted = useRef(false);
   const drafts = tabs.filter(({ id }) => choice.ids.includes(id));
-  const lackingFolder = drafts.some((tab) => {
-    if (!tab.folderId) return false;
-    const owner = projects.find(({ id }) => id === tab.projectId);
-    return !owner || !allCollections(owner).some(({ id }) => id === tab.folderId);
-  });
-  return <Dialog title={choice.title} description={choice.description} close={() => { if (!submitted.current) close(); }}>
+  const lackingProject = drafts.some((tab) => !projects.some(({ id }) => id === tab.projectId));
+  return <Dialog title={choice.title} description={choice.description} close={() => { if (!submitted.current) close(); }} locked={pending} restoreFocus>
     <form onSubmit={async (event) => {
       event.preventDefault();
-      if (submitted.current || lackingFolder || !canEdit || !drafts.length) return;
+      if (submitted.current || lackingProject || !canEdit || !drafts.length) return;
       const values = new FormData(event.currentTarget);
       submitted.current = true; setPending(true); setError("");
       try { await save(drafts.map((tab) => ({ id: tab.id, name: String(values.get(tab.id) ?? (titleEdit?.id === tab.id ? titleEdit.value : tab.name)),
@@ -1191,7 +1254,7 @@ function DraftDecision({ choice, tabs, projects, titleEdit, canEdit, close, save
       <div className="dp-close-names">{drafts.map((tab) => {
         const owner = projects.find(({ id }) => id === tab.projectId);
         const name = titleEdit?.id === tab.id ? titleEdit.value : tab.name;
-        const needsName = !tab.savedId && (!name.trim() || name === "Untitled request");
+        const needsName = !name.trim() || (!tab.savedId && name === "Untitled request");
         const needsFolder = tab.folderId !== undefined && (!owner || !allCollections(owner).some(({ id }) => id === tab.folderId));
         if (!needsName && !needsFolder) return <p key={tab.id} className="text-sm text-secondary">{owner ? `${owner.name} / ` : ""}{name}</p>;
         return <fieldset key={tab.id} disabled={pending} className="grid gap-1">
@@ -1210,7 +1273,7 @@ function DraftDecision({ choice, tabs, projects, titleEdit, canEdit, close, save
         <Button data-initial-focus disabled={pending} onClick={close}>Cancel</Button>
         <Button variant="danger" disabled={pending} onClick={() => { close(); choice.finish(); }}>Don&apos;t Save</Button>
         {!!drafts.length && <ActionButton type="submit" variant="primary" reason={pending ? "Saving requests." : !canEdit ? "An editor role is required."
-          : lackingFolder ? "Each request needs an available folder before saving." : undefined}>{pending ? "Saving…" : choice.saveLabel}</ActionButton>}
+          : lackingProject ? "Each request needs an available project before saving." : undefined}>{pending ? "Saving…" : choice.saveLabel}</ActionButton>}
       </div>
     </form>
   </Dialog>;

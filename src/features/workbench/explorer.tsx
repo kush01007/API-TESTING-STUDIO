@@ -1,12 +1,12 @@
 /** Purpose: Provides the searchable resource tree and open request tabs. */
 
-import { useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
-import { ChevronDown, ChevronRight, ChevronsDownUp, FilePlus, FileText, Folder, FolderPlus, Plus, RefreshCw, X } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, FilePlus, FileText, Folder, FolderOpen, FolderPlus, Folders, Plus, X } from "lucide-react";
 import { Button, MethodTag } from "@/features/playground/workspace-controls";
 import { ActionMenu, type MenuAction } from "./action-menu";
 import { OverflowLabel } from "@/features/playground/workspace-tooltip";
 import { ActionButton, Blank, InlineName, SearchField, SearchMatch, type NameEditor, type NameInput } from "./controls";
-import { explorerSelection, visibleExplorerRows, type ExplorerDraft, type ExplorerFolder, type ExplorerProject, type ExplorerRequest, type ExplorerResourceRef } from "./explorer-tree";
+import { countExplorerResources, explorerCreationDestination, explorerSelection, visibleExplorerRows, type ExplorerDraft, type ExplorerFolder, type ExplorerProject, type ExplorerRequest, type ExplorerResourceRef } from "./explorer-tree";
 
 export type { ExplorerResourceRef } from "./explorer-tree";
 export type ExplorerNaming =
@@ -16,16 +16,15 @@ export type ExplorerNaming =
 
 const dragType = "application/x-studio-explorer";
 
-export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, active, selectionVersion, search, setSearch, collapsed, toggle,
-  clickRequest, requestActions, folderActions, projectActions, projectName, renameProject, explorerActions, refresh, collapseAll,
+export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, active, selectionVersion, createdFolder, search, setSearch, collapsed, toggle,
+  clickRequest, requestActions, folderActions, projectActions, projectName, renameProject, explorerActions,
   startNaming, naming, nameInput, commit, cancel, resourceActions, rootActions, onResourceOperation, onClipboardAction }: {
-  canEdit?: boolean; project?: ExplorerProject<T>; active?: string; selectionVersion: number; search: string; setSearch: (text: string) => void;
+  canEdit?: boolean; project?: ExplorerProject<T>; active?: string; selectionVersion: number; createdFolder?: string; search: string; setSearch: (text: string) => void;
   collapsed: Set<string>; toggle: (id: string) => void; clickRequest: (id: string) => void;
   requestActions: (request: T) => MenuAction[]; folderActions: (folder: ExplorerFolder<T>) => MenuAction[];
   projectActions: MenuAction[]; projectName: NameEditor | null; renameProject: () => void; explorerActions: MenuAction[];
-  refresh: () => void; collapseAll: () => void;
   startNaming: (edit: ExplorerNaming) => void; naming: ExplorerNaming | null; nameInput: NameInput;
-  commit: (name: string) => void; cancel: (restoreFocus: boolean) => void;
+  commit: (name: string, restoreFocus?: boolean) => void; cancel: (restoreFocus: boolean) => void;
   resourceActions: (resources: ExplorerResourceRef[], destinationId: string | null) => MenuAction[];
   rootActions: MenuAction[];
   onResourceOperation: (operation: "move", resources: ExplorerResourceRef[], destinationId: string | null) => void;
@@ -33,7 +32,7 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
 }) {
   const query = search.trim().toLowerCase();
   const [filter, setFilter] = useState({ query: "", closed: new Set<string>() });
-  const [interaction, setInteraction] = useState<{ version: number; resources: ExplorerResourceRef[]; anchor?: string }>();
+  const [interaction, setInteraction] = useState<{ version: number; resources: ExplorerResourceRef[]; anchor?: string; focused?: string; root?: boolean }>();
   const [dropTarget, setDropTarget] = useState<string>();
   const tree = useRef<HTMLDivElement>(null);
   const contextTrigger = useRef<HTMLDivElement>(null);
@@ -41,20 +40,36 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
   const rows = project ? visibleExplorerRows(project, query, isOpen) : [];
   const ordered = rows.filter((row) => row.kind === "folder" ? !row.item.pending : !row.item.draft.pending)
     .map(({ kind, id }) => ({ kind, id }));
+  const activeParent = rows.find(({ id }) => id === active)?.parentId;
   const visibleIds = new Set(ordered.map(({ id }) => id));
   // An editor navigation replaces Explorer selection once. Later tree clicks own it until the next navigation.
   const override = interaction?.version === selectionVersion ? interaction : undefined;
-  const selection = (override?.resources ?? (active ? [{ kind: "request" as const, id: active }] : []))
+  const selection = (override?.resources ?? (createdFolder ? [{ kind: "folder" as const, id: createdFolder }] : active ? [{ kind: "request" as const, id: active }] : []))
     .filter(({ id }) => visibleIds.has(id));
   const selected = new Set(selection.map(({ id }) => id));
+  const childrenByParent = new Map<string | null, typeof rows>();
+  for (const row of rows) {
+    const siblings = childrenByParent.get(row.parentId) ?? [];
+    siblings.push(row);
+    childrenByParent.set(row.parentId, siblings);
+  }
+  const toolbarDestination = explorerCreationDestination(rows, selection, override?.focused);
+  function clearSelection(root = false) {
+    setInteraction({ version: selectionVersion, resources: [], root });
+  }
+  function createFromToolbar(kind: "new-request" | "new-folder") {
+    if (kind === "new-request") startNaming({ kind, folderId: toolbarDestination });
+    else startNaming({ kind, parentCollectionId: toolbarDestination });
+  }
 
   useLayoutEffect(() => {
-    if (!active) return;
-    const row = document.getElementById(`dp-resource-${active}`);
+    const revealed = createdFolder ?? active;
+    if (!revealed) return;
+    const row = document.getElementById(`dp-resource-${revealed}`);
     if (row && tree.current?.contains(row) && row.getClientRects().length) {
       row.scrollIntoView({ block: "nearest" });
     }
-  }, [active, selectionVersion]);
+  }, [active, createdFolder, selectionVersion]);
 
   function toggleFolder(id: string) {
     if (!query) { toggle(id); return; }
@@ -64,9 +79,9 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
   }
   function select(resource: ExplorerResourceRef, event: Pick<MouseEvent, "shiftKey" | "ctrlKey" | "metaKey">) {
     const mode = event.shiftKey ? "range" : event.ctrlKey || event.metaKey ? "toggle" : "single";
-    const anchor = override?.anchor ?? active;
+    const anchor = override ? override.anchor : createdFolder ?? active;
     const resources = explorerSelection(ordered, selection, resource, mode, anchor);
-    setInteraction({ version: selectionVersion, resources, anchor: mode === "range" && anchor && visibleIds.has(anchor) ? anchor : resource.id });
+    setInteraction({ version: selectionVersion, resources, focused: resource.id, anchor: mode === "range" && anchor && visibleIds.has(anchor) ? anchor : resource.id });
     return mode === "single";
   }
   const chosen = (resource: ExplorerResourceRef) => selected.has(resource.id) ? selection : [resource];
@@ -132,44 +147,54 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
 
   const style = (depth: number) => ({ "--dp-depth": depth }) as CSSProperties;
   function disclosure(id: string, name: string, open: boolean, disabled?: boolean) {
+    // The hit target covers the original inline chevron without nesting one button inside another.
     return <button type="button" className="dp-tree-chevron"
       aria-label={`${open ? "Collapse" : "Expand"} ${name}`} aria-expanded={open}
-      tabIndex={-1} disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => toggleFolder(id)}>
-      {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-    </button>;
+      tabIndex={-1} disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => toggleFolder(id)} />;
   }
   function inlineCreation(parentId: string | null, depth: number) {
     if (naming?.kind !== "new-folder" && naming?.kind !== "new-request") return null;
     const folder = naming.kind === "new-folder";
     if ((folder ? naming.parentCollectionId ?? null : naming.folderId ?? null) !== parentId) return null;
-    return <div className="dp-tree-row" style={style(depth)} data-editing="true">
+    return <div className={`dp-tree-row ${folder ? "dp-tree-folder" : "dp-tree-request"}`} style={style(depth)} data-editing="true" data-root-request={!folder && parentId === null || undefined}>
       <div className="dp-tree-resource">
-        {folder ? <ChevronRight size={13} /> : <FileText size={14} />}
-        <InlineName label={folder ? "Folder name" : "Request name"} input={nameInput} commit={commit} cancel={cancel} />
+        {folder ? <><ChevronRight size={12} /><Folder size={14} /></> : <FileText size={14} />}
+        <InlineName label={folder ? "Folder name" : "Request name"} input={nameInput} commit={commit} cancel={cancel} pending={!canEdit} finishOnOutside createRow />
       </div>
     </div>;
   }
-  function renderRow(row: (typeof rows)[number]) {
+  function renderRow(row: (typeof rows)[number]): ReactNode {
     const { id, kind, item, depth, parentId } = row;
     const folder = kind === "folder";
     const pending = folder ? item.pending : item.draft.pending;
-    const isSelected = selected.has(id) || pending && !override && active === id;
+    const isSelected = selected.has(id) || pending && !override && (createdFolder ?? active) === id;
     const name = folder ? item.name : item.draft.name;
     const open = folder && isOpen(id);
     const renaming = naming?.kind === (folder ? "rename-folder" : "rename-request") && "id" in naming && naming.id === id;
     const resource = { kind, id };
     const directActions = folder ? folderActions(item) : requestActions(item);
     const operations = pending ? [] : resourceActions(chosen(resource), folder ? id : parentId);
-    const requestIcon = !folder && <FileText size={14} />;
-    return <div key={`${kind}:${id}`}>
+    const FolderIcon = open ? FolderOpen : Folder;
+    const method = folder ? null : item.draft.method;
+    const resourceMark = folder ? <>{open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}<FolderIcon size={14} /></>
+      : method && query && method.toLowerCase().includes(query)
+        ? <span className="studio-method shrink-0 font-mono text-xs font-semibold" data-method={method}><SearchMatch text={method} query={query} /></span>
+        : method ? <MethodTag method={method} /> : <FileText size={14} />;
+    const folderCount = folder && <span className="dp-count" aria-hidden="true">{countExplorerResources(item.children ?? [], item.requests.length).requests}</span>;
+    const actions = pending ? <span className="dp-pending-indicator-slot" aria-hidden="true"><i /></span>
+      : <ActionMenu label={`Actions for ${name}`} actions={selection.length > 1 && selected.has(id) ? operations : [...directActions, ...operations]} />;
+    return <div key={`${kind}:${id}`} className={folder ? "dp-tree-group" : undefined} style={folder ? style(depth) : undefined}>
       <div className={`dp-tree-row dp-tree-${kind}`} style={style(depth)} data-editing={renaming || undefined}
         data-selected={isSelected || undefined} data-drop-target={dropTarget === id || undefined}
+        data-active-guide={!folder && (parentId === null ? id === active : parentId === activeParent) || undefined}
+        data-root-request={!folder && parentId === null || undefined}
         data-pending={pending || undefined} aria-busy={pending || undefined} data-resource-id={id}
         {...destination(id, folder ? id : parentId, !pending && !renaming)}>
         {folder && !renaming && disclosure(id, name, open, pending)}
         {renaming ? <div className="dp-tree-resource">
-          {folder ? open ? <ChevronDown size={13} /> : <ChevronRight size={13} /> : requestIcon}
-          <InlineName label={folder ? "Rename folder" : "Rename request"} input={nameInput} commit={commit} cancel={cancel} />
+          {resourceMark}
+          <InlineName label={folder ? "Rename folder" : "Rename request"} input={nameInput} commit={commit} cancel={cancel} pending={!canEdit} finishOnOutside />
+          {folderCount}
         </div> : <>
           <button id={`dp-resource-${id}`} className="dp-tree-resource" type="button" disabled={pending}
             aria-expanded={folder ? open : undefined} aria-pressed={Boolean(isSelected)}
@@ -177,9 +202,9 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
             aria-label={folder ? name : `${item.draft.method ?? "Incomplete"} ${name}`}
             draggable={canEdit && !pending} onDragStart={(event) => dragStart(event, resource)}
             onClick={(event) => {
-              if (!folder && !event.shiftKey && !event.ctrlKey && !event.metaKey) { clickRequest(id); return; }
               if (!select(resource, event)) return;
-              toggleFolder(id);
+              if (folder) toggleFolder(id);
+              else clickRequest(id);
             }}
             onKeyDown={(event) => {
               treeKey(event, resource, operations);
@@ -187,39 +212,38 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
                 event.preventDefault(); toggleFolder(id);
               }
             }}>
-            {requestIcon}{label(name)}
+            {resourceMark}{label(name)}{folderCount}
           </button>
-          {pending ? <span className="dp-pending-indicator-slot" aria-hidden="true"><i /></span>
-            : <ActionMenu compact label={`Actions for ${name}`} actions={selection.length > 1 && selected.has(id) ? operations : [...directActions, ...operations]} />}
+          {folder ? <div className="dp-row-actions">
+            {canEdit && !pending && <Button variant="quiet" title={`New request in ${name}`} aria-label={`New request in ${name}`}
+              onClick={() => startNaming({ kind: "new-request", folderId: id })}><Plus size={13} aria-hidden="true" /></Button>}
+            {pending && <span className="dp-row-action-spacer" aria-hidden="true" />}
+            {actions}
+          </div> : actions}
         </>}
       </div>
       {open && inlineCreation(id, depth + 1)}
+      {open && childrenByParent.get(id)?.map(renderRow)}
     </div>;
   }
-  function counts(folders: ExplorerFolder<T>[]): { folders: number; requests: number } {
-    return folders.reduce((total, folder) => {
-      const inner = counts(folder.children ?? []);
-      return { folders: total.folders + 1 + inner.folders, requests: total.requests + folder.requests.length + inner.requests };
-    }, { folders: 0, requests: 0 });
-  }
-  const total = counts(project?.folders ?? []);
-  const requestCount = total.requests + (project?.requests?.length ?? 0);
+  const total = countExplorerResources(project?.folders ?? [], project?.requests?.length);
   const projectOpen = project && isOpen(project.id);
-  const createReason = !project ? "Choose a project first." : !canEdit ? "Resource creation is unavailable right now." : undefined;
+  const pendingCreatedFolder = !override && createdFolder && rows.some((row) => row.kind === "folder" && row.id === createdFolder && row.item.pending);
+  const createReason = !project ? "Choose a project first." : !canEdit ? "Resource creation is unavailable right now."
+    : pendingCreatedFolder ? "Wait for the new folder to finish syncing." : undefined;
 
   return <aside className="dp-explorer" aria-label="Resource explorer">
     <div className="dp-explorer-head"><h2>Explorer</h2><div className="dp-actions">
-      <ActionButton variant="quiet" id="dp-new-explorer-request" title="New request at project root" aria-label="New request in explorer"
-        onClick={() => startNaming({ kind: "new-request" })} reason={createReason}><FilePlus size={14} /></ActionButton>
-      <ActionButton variant="quiet" id="dp-new-explorer-folder" title="New folder at project root" aria-label="New folder"
-        onClick={() => startNaming({ kind: "new-folder" })} reason={createReason}><FolderPlus size={14} /></ActionButton>
-      <ActionButton variant="quiet" title="Refresh Explorer" aria-label="Refresh Explorer" onClick={refresh}><RefreshCw size={13} /></ActionButton>
-      <ActionButton variant="quiet" title="Collapse all folders" aria-label="Collapse all folders" onClick={collapseAll}
-        reason={!total.folders ? "There are no folders to collapse." : undefined}><ChevronsDownUp size={14} /></ActionButton>
-      <ActionMenu compact label="Explorer more actions" actions={explorerActions} />
+      <ActionButton variant="quiet" id="dp-new-explorer-request" title="New request in selected folder or project root" aria-label="New request in explorer"
+        onClick={() => createFromToolbar("new-request")} reason={createReason}><FilePlus size={15} /></ActionButton>
+      <ActionButton variant="quiet" id="dp-new-explorer-folder" title="New folder in selected folder or project root" aria-label="New folder"
+        onClick={() => createFromToolbar("new-folder")} reason={createReason}><FolderPlus size={15} /></ActionButton>
+      <ActionMenu label="Explorer more actions" actions={explorerActions} />
     </div></div>
     <div className="dp-explorer-search"><SearchField label="Find requests" value={search} onChange={setSearch} shortcut="Ctrl K" /></div>
-    <div className="dp-tree" ref={tree} onDragEnd={() => setDropTarget(undefined)}
+    <div className="dp-tree" ref={tree} onClick={(event) => {
+      if (event.target instanceof Element && !event.target.closest(".dp-tree-row, button, input, form, [role=menu]")) clearSelection();
+    }} onDragEnd={() => setDropTarget(undefined)}
       {...(project ? destination(project.id, null) : {})}
       onKeyDown={(event) => {
         if (!(event.ctrlKey || event.metaKey) || event.defaultPrevented || !(event.target instanceof Element) ||
@@ -249,24 +273,25 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
           if (trigger) { trigger.style.left = `${event.clientX}px`; trigger.style.top = `${event.clientY}px`; trigger.click(); }
         }
       }}>
-      <div ref={contextTrigger}><ActionMenu compact tabIndex={-1} label="Explorer empty space actions" actions={rootActions} className="dp-context-anchor" /></div>
+      <div ref={contextTrigger}><ActionMenu tabIndex={-1} label="Explorer empty space actions" actions={rootActions} className="dp-context-anchor" /></div>
       {project ? <>
-        <div className="dp-tree-row dp-tree-project" data-drop-target={dropTarget === project.id || undefined} data-editing={Boolean(projectName)}>
-          {projectName ? <div className="dp-tree-resource"><InlineName label="Rename project" {...projectName} /></div> : <>
+        <div className="dp-tree-row dp-tree-project" data-selected={override?.root || undefined} data-drop-target={dropTarget === project.id || undefined} data-editing={Boolean(projectName)}>
+          {projectName ? <div className="dp-tree-resource">{projectOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            <Folders size={15} aria-hidden="true" /><InlineName label="Rename project" {...projectName} finishOnOutside /></div> : <>
             {disclosure(project.id, project.name, Boolean(projectOpen))}
             <button id={`dp-resource-${project.id}`} className="dp-tree-resource" type="button" aria-expanded={projectOpen}
-              onClick={() => toggleFolder(project.id)}
+              onClick={() => { clearSelection(true); toggleFolder(project.id); }}
               onKeyDown={(event) => {
                 treeKey(event);
                 if ((event.key === "ArrowRight" && !projectOpen) || (event.key === "ArrowLeft" && projectOpen)) {
                   event.preventDefault(); toggleFolder(project.id);
                 }
-              }}>{label(project.name)}</button>
-            <ActionMenu compact label={`Actions for ${project.name} in explorer`} actions={projectActions} />
+              }}>{projectOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}<Folders size={15} aria-hidden="true" />{label(project.name)}</button>
+            <ActionMenu label={`Actions for ${project.name} in explorer`} actions={projectActions} />
           </>}
         </div>
         {projectOpen && inlineCreation(null, 1)}
-        {rows.map(renderRow)}
+        {childrenByParent.get(null)?.map(renderRow)}
         {projectOpen && !rows.length && !naming && <Blank title={query ? "No matching requests" : "No requests or folders yet"}
           action={(query || canEdit) && <Button variant="quiet" onClick={() => query ? setSearch("") : startNaming({ kind: "new-folder" })}>
             {query ? "Clear search" : "New folder"}</Button>}>
@@ -275,7 +300,7 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
       </> : <Blank title="Choose a project">Open a project to browse its saved requests.</Blank>}
     </div>
     {project && <div className="dp-explorer-foot"><Folder size={13} />{total.folders} {total.folders === 1 ? "folder" : "folders"}
-      <span>·</span> {requestCount} {requestCount === 1 ? "request" : "requests"}</div>}
+      <span>·</span> {total.requests} {total.requests === 1 ? "request" : "requests"}</div>}
   </aside>;
 }
 

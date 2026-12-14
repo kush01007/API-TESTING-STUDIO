@@ -10,10 +10,10 @@ export { isSensitiveName } from "./sensitive-fields";
 
 const mask = "[redacted]";
 
-export function playgroundRedactor(requests: readonly HttpRequest[], sensitiveValues: readonly JsonValue[] = []) {
+export function playgroundRedactor(requests: readonly HttpRequest[], sensitiveValues: readonly JsonValue[] = [], capturedResponses: readonly HttpResponse[] = []) {
   const values = new Set<string>();
   const names = new Set<string>();
-  const isSecretName = (name: string) => secretName.test(name) || names.has(name.toLowerCase());
+  const isSecretName = (name: string) => secretName.test(name) || /^(?:[a-z\d]+[-_])*(?:secret|credential|clientsecret)$/i.test(name) || names.has(name.toLowerCase());
 
   function add(value: string) {
     if (!value.length) return;
@@ -22,12 +22,32 @@ export function playgroundRedactor(requests: readonly HttpRequest[], sensitiveVa
     try { values.add(encodeURIComponent(value)); } catch { /* URL search parameters handle malformed Unicode. */ }
   }
 
-  const pending = [...sensitiveValues];
-  while (pending.length > 0) {
-    const value = pending.pop();
-    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") add(String(value));
-    if (value && typeof value === "object") for (const child of Object.values(value)) pending.push(child);
+  function addValue(input: JsonValue, stringsOnly = false) {
+    const pending = [input];
+    while (pending.length > 0) {
+      const value = pending.pop();
+      if (typeof value === "string" || (!stringsOnly && (typeof value === "number" || typeof value === "boolean"))) add(String(value));
+      if (value && typeof value === "object") for (const child of Object.values(value)) pending.push(child);
+    }
   }
+  // Redact the value of a known credential, not just the property that holds it.
+  // This also protects aliases, echoed messages and assertion evidence.
+  function collectBody(input: JsonValue) {
+    const pending = [input];
+    while (pending.length > 0) {
+      const value = pending.pop();
+      if (value === null || typeof value !== "object") continue;
+      for (const [key, child] of Object.entries(value)) {
+        // Invalid-type generated cases may contain false or 0. Mask their named
+        // field, but do not treat every ordinary boolean/number as a credential alias.
+        if (isSecretName(key)) addValue(child, true);
+        else pending.push(child);
+      }
+    }
+  }
+  for (const value of sensitiveValues) addValue(value);
+  // Collect custom API-key names before scanning any body, regardless of request order.
+  for (const { auth } of requests) if (auth?.type === "api-key") names.add(auth.name.toLowerCase());
 
   for (const request of requests) {
     const auth = request.auth;
@@ -50,6 +70,15 @@ export function playgroundRedactor(requests: readonly HttpRequest[], sensitiveVa
       }
     }
     for (const [name, value] of new URL(request.url).searchParams) if (isSecretName(name)) add(value);
+    if (request.body !== undefined) collectBody(request.body);
+  }
+  for (const captured of capturedResponses) {
+    collectBody(captured.body);
+    for (const [name, value] of captured.headers) if (isSecretName(name)) {
+      add(value);
+      const authorization = /^(Bearer|Basic)\s+(.+)$/i.exec(value);
+      if (authorization) add(authorization[2]);
+    }
   }
 
   const pattern = values.size > 0 ? new RegExp([...values].sort((a, b) => b.length - a.length)

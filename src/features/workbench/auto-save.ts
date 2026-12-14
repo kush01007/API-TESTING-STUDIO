@@ -29,11 +29,25 @@ export function autoSaveDue(tab: RequestTab, preference: AutoSavePreference, tri
   return triggered === tab.revision ? 0 : undefined;
 }
 
+/** Portaled request menus are part of the editor's focus region, even under document.body. */
+export function requestFocusRegion(target: EventTarget | null): Element | null {
+  if (!(target instanceof Element)) return null;
+  const direct = target.closest(".dp-active-editor");
+  if (direct) return direct;
+  const menu = target.closest('[role="menu"][id]');
+  if (!menu) return null;
+  // Compare the ID directly, rather than interpolating an arbitrary selector.
+  const trigger = Array.from(document.querySelectorAll('.dp-active-editor [aria-controls]'))
+    .find((element) => element.getAttribute("aria-controls") === menu.id);
+  return trigger?.closest(".dp-active-editor") ?? null;
+}
+
 export function useAutoSave({ tabs, editor, preference, blocked, save }: {
   tabs: RequestTab[]; editor?: RequestTab; preference: AutoSavePreference; blocked: boolean; save: (tab: RequestTab) => void;
 }) {
   const [triggers, setTriggers] = useState<{ preference: AutoSavePreference; snapshots: Map<string, number> }>();
   const previousEditor = useRef<string | undefined>(undefined);
+  const editorInstance = editor?.instance;
   const trigger = useEffectEvent((mode: AutoSavePreference["mode"], instances?: string[]) => {
     if (preference.mode !== mode) return;
     const snapshots = tabs.filter((tab) => (!instances || instances.includes(tab.instance)) && canAutoSave(tab))
@@ -51,21 +65,24 @@ export function useAutoSave({ tabs, editor, preference, blocked, save }: {
 
   useEffect(() => {
     const last = previousEditor.current;
-    previousEditor.current = editor?.instance;
-    if (preference.mode === "onFocusChange" && last && last !== editor?.instance) trigger("onFocusChange", [last]);
-  }, [editor?.instance, preference.mode]);
+    previousEditor.current = editorInstance;
+    if (preference.mode === "onFocusChange" && last && last !== editorInstance) trigger("onFocusChange", [last]);
+  }, [editorInstance, preference.mode]);
 
   useEffect(() => {
     if (preference.mode !== "onFocusChange" && preference.mode !== "onWindowChange") return;
+    const instance = editorInstance;
+    let pendingFocus: number | undefined;
     function leaveEditor(event: FocusEvent) {
-      if (!editor || !(event.target instanceof Element)) return;
-      const region = event.target.closest(".dp-active-editor");
+      if (!instance) return;
+      const region = requestFocusRegion(event.target);
       if (!region) return;
+      window.clearTimeout(pendingFocus);
       if (event.relatedTarget instanceof Node) {
-        if (!region.contains(event.relatedTarget)) trigger("onFocusChange", [editor.instance]);
+        if (requestFocusRegion(event.relatedTarget) !== region) trigger("onFocusChange", [instance]);
       } else {
-        window.setTimeout(() => {
-          if (document.hasFocus() && !region.contains(document.activeElement)) trigger("onFocusChange", [editor.instance]);
+        pendingFocus = window.setTimeout(() => {
+          if (document.hasFocus() && requestFocusRegion(document.activeElement) !== region) trigger("onFocusChange", [instance]);
         }, 0);
       }
     }
@@ -77,11 +94,12 @@ export function useAutoSave({ tabs, editor, preference, blocked, save }: {
       document.addEventListener("visibilitychange", visibility);
     }
     return () => {
+      window.clearTimeout(pendingFocus);
       document.removeEventListener("focusout", leaveEditor);
       window.removeEventListener("blur", leaveWindow);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [editor, preference.mode]);
+  }, [editorInstance, preference.mode]);
 
   let next: { instance: string; due: number } | undefined;
   if (!blocked) {

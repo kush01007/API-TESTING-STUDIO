@@ -26,9 +26,12 @@ const sectionStyle = "min-w-0 space-y-4";
 const headingStyle = "studio-section-title border-b border-line pb-2";
 const accountLink = "font-medium text-accent-ink hover:underline";
 
-export function AccountSettings({ account, googleEnabled, notice, embedded = false, beforeLeave, onNameChange, editorSettings }: {
+export type AccountSettingsPanel = "profile" | "authentication" | "security" | "sessions";
+
+export function AccountSettings({ account, googleEnabled, notice, embedded = false, beforeLeave, onNameChange, editorSettings, panel, onDirty }: {
   account: NonNullable<Awaited<ReturnType<typeof getAccountSettings>>>; googleEnabled: boolean; notice: string;
   embedded?: boolean; beforeLeave?: () => boolean; onNameChange?: (name: string) => void; editorSettings?: ReactNode;
+  panel?: AccountSettingsPanel | null; onDirty?: (dirty: boolean) => void;
 }) {
   const profile = useAccountAction();
   const password = useAccountAction();
@@ -37,6 +40,9 @@ export function AccountSettings({ account, googleEnabled, notice, embedded = fal
   const [connecting, setConnecting] = useState(false);
   const [displayName, setDisplayName] = useState(account.name);
   const [section, setSection] = useState<(typeof sections)[number]["id"]>(notice ? "authentication" : "profile");
+  const [nameDraft, setNameDraft] = useState<string>();
+  const managed = panel !== undefined;
+  const activeSection = managed ? panel : section;
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -45,6 +51,8 @@ export function AccountSettings({ account, googleEnabled, notice, embedded = fal
     void profile.run(async () => {
       await performAccountAction("profile", { name: name.value }, "PATCH");
       setDisplayName(name.value);
+      setNameDraft(undefined);
+      onDirty?.(false);
       onNameChange?.(name.value);
       return "Display name saved.";
     });
@@ -81,24 +89,10 @@ export function AccountSettings({ account, googleEnabled, notice, embedded = fal
     });
   }
 
-  const content = <>
-    {!embedded && <Link className={`mt-3 inline-flex items-center gap-1.5 ${accountLink}`} href={account.emailVerified ? "/" : "/verify-email"}>
-      <ArrowLeft size={14} aria-hidden="true" />
-      {account.emailVerified ? "Back to workspace" : "Verify your email"}
-    </Link>}
-    {notice && <div className="mt-4"><Notice>{notice}</Notice></div>}
-    <div className={embedded ? "dp-workgrid mt-3" : "mt-5 grid min-w-0 gap-5 md:grid-cols-[10rem_minmax(0,1fr)] md:gap-7"}>
-      <nav aria-label="Account settings sections" className={embedded ? "dp-worknav dp-settings-nav" : "flex flex-wrap gap-1 border-b border-line pb-2 md:block md:space-y-1 md:self-start md:border-r md:border-b-0 md:pr-3 md:pb-0"}>
-        {sections.filter(({ id }) => id !== "editor" || editorSettings).map(({ id, name, icon: Icon }) => <button key={id} type="button" aria-current={section === id ? "page" : undefined}
-          aria-controls={`settings-${id}`} onClick={() => setSection(id)}
-          className="studio-nav-item text-sm md:w-full">
-          <Icon size={15} aria-hidden="true" className="shrink-0" />{name}
-        </button>)}
-      </nav>
-      <div className={embedded ? "dp-workpane dp-settings-body" : "w-full min-w-0 max-w-2xl"}>
-      {editorSettings && <section id="settings-editor" hidden={section !== "editor"} aria-labelledby="editor-settings-heading">{editorSettings}</section>}
-      <section id="settings-profile" hidden={section !== "profile"} className={sectionStyle} aria-labelledby="profile-heading">
-        <h2 id="profile-heading" className={headingStyle}>Profile</h2>
+  const panels = <>
+      {editorSettings && <section id="settings-editor" hidden={activeSection !== "editor"} aria-labelledby="editor-settings-heading">{editorSettings}</section>}
+      <section id="settings-profile" hidden={activeSection !== "profile"} className={sectionStyle} aria-labelledby="profile-heading">
+        <h2 id="profile-heading" className={managed ? "sr-only" : headingStyle}>Profile</h2>
         <div className="min-w-0">
           <div className="flex min-w-0 items-start gap-3">
             <AccountAvatar name={displayName} className="size-9" />
@@ -111,20 +105,33 @@ export function AccountSettings({ account, googleEnabled, notice, embedded = fal
               </p>
             </div>
           </div>
-          <form className="mt-4 max-w-md" onSubmit={save}>
+          {managed ? <form className="dp-aligned-form" onSubmit={save}>
+            <fieldset disabled={profile.pending}>
+              <label><span>Display name<small>Used in the account menu and workspace membership.</small></span><input name="name" className="studio-control"
+                autoComplete="name" required maxLength={100} value={nameDraft ?? displayName} onChange={(event) => {
+                  setNameDraft(event.target.value);
+                  onDirty?.(event.target.value !== displayName);
+                  profile.setError("");
+                }} /></label>
+              <div className="dp-aligned-actions">
+                {nameDraft !== undefined && nameDraft !== displayName && <span className="dp-status" data-tone="warning">Unsaved changes</span>}
+                <Button variant="primary" type="submit" disabled={!nameDraft?.trim() || nameDraft.trim() === displayName}>{profile.pending ? "Saving…" : "Save profile"}</Button>
+              </div>
+            </fieldset>
+          </form> : <form className="mt-4 max-w-md" onSubmit={save}>
             <fieldset disabled={profile.pending} className="flex flex-wrap items-end gap-2">
               <label className="min-w-0 flex-1 basis-44 font-medium">Display name
                 <input name="name" defaultValue={account.name} autoComplete="name" required maxLength={100} className={`${accountInputStyle} mt-1 block w-full`} />
               </label>
               <Button variant="primary" className="min-h-10" type="submit">{profile.pending ? "Saving…" : "Save changes"}</Button>
             </fieldset>
-          </form>
+          </form>}
           <AccountFeedback {...profile} />
         </div>
       </section>
 
-      <section id="settings-authentication" hidden={section !== "authentication"} className={sectionStyle} aria-labelledby="methods-heading">
-        <h2 id="methods-heading" className={headingStyle}>Authentication</h2>
+      <section id="settings-authentication" hidden={activeSection !== "authentication"} className={sectionStyle} aria-labelledby="methods-heading">
+        <h2 id="methods-heading" className={managed ? "sr-only" : headingStyle}>Authentication</h2>
         <div className="min-w-0">
           <p className="mb-3 text-secondary">Manage how you sign in to the studio.</p>
           <ul className="max-w-md divide-y divide-line">
@@ -150,8 +157,8 @@ export function AccountSettings({ account, googleEnabled, notice, embedded = fal
         </div>
       </section>
 
-      <section id="settings-security" hidden={section !== "security"} className={sectionStyle} aria-labelledby="password-heading">
-        <h2 id="password-heading" className={headingStyle}>Security</h2>
+      <section id="settings-security" hidden={activeSection !== "security"} className={sectionStyle} aria-labelledby="password-heading">
+        <h2 id="password-heading" className={managed ? "sr-only" : headingStyle}>Security</h2>
         {account.methods.password ? <div className="min-w-0">
           <h3 className="font-semibold">Change password</h3>
           <p className="mt-1 text-secondary">Changing your password signs out all sessions.</p>
@@ -165,8 +172,8 @@ export function AccountSettings({ account, googleEnabled, notice, embedded = fal
         </div> : <p className="text-secondary">Your account uses Google sign-in. Manage your password in your Google account.</p>}
       </section>
 
-      <section id="settings-sessions" hidden={section !== "sessions"} className={sectionStyle} aria-labelledby="sessions-heading">
-        <h2 id="sessions-heading" className={headingStyle}>Sessions</h2>
+      <section id="settings-sessions" hidden={activeSection !== "sessions"} className={sectionStyle} aria-labelledby="sessions-heading">
+        <h2 id="sessions-heading" className={managed ? "sr-only" : headingStyle}>Sessions</h2>
         <div className="min-w-0">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
@@ -183,6 +190,27 @@ export function AccountSettings({ account, googleEnabled, notice, embedded = fal
           <AccountFeedback {...sessions} />
         </div>
       </section>
+  </>;
+  if (managed) return <div hidden={panel === null}>
+    {notice && <Notice>{notice}</Notice>}
+    {panels}
+  </div>;
+  const content = <>
+    {!embedded && <Link className={`mt-3 inline-flex items-center gap-1.5 ${accountLink}`} href={account.emailVerified ? "/" : "/verify-email"}>
+      <ArrowLeft size={14} aria-hidden="true" />
+      {account.emailVerified ? "Back to workspace" : "Verify your email"}
+    </Link>}
+    {notice && <div className="mt-4"><Notice>{notice}</Notice></div>}
+    <div className={embedded ? "dp-workgrid mt-3" : "mt-5 grid min-w-0 gap-5 md:grid-cols-[10rem_minmax(0,1fr)] md:gap-7"}>
+      <nav aria-label="Account settings sections" className={embedded ? "dp-worknav dp-settings-nav" : "flex flex-wrap gap-1 border-b border-line pb-2 md:block md:space-y-1 md:self-start md:border-r md:border-b-0 md:pr-3 md:pb-0"}>
+        {sections.filter(({ id }) => id !== "editor" || editorSettings).map(({ id, name, icon: Icon }) => <button key={id} type="button" aria-current={section === id ? "page" : undefined}
+          aria-controls={`settings-${id}`} onClick={() => setSection(id)}
+          className="studio-nav-item text-sm md:w-full">
+          <Icon size={15} aria-hidden="true" className="shrink-0" />{name}
+        </button>)}
+      </nav>
+      <div className={embedded ? "dp-workpane dp-settings-body" : "w-full min-w-0 max-w-2xl"}>
+        {panels}
       </div>
     </div>
   </>;

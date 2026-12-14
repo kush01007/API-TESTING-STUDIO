@@ -18,5 +18,5 @@ export async function POST(request: Request): Promise<Response> {
   const redact = playgroundRedactor([checked.value], secretValues);
   if (!assertions.ok) return playgroundJson({ message: redact.text(assertions.message) }, assertions.status);
   const result = await runTest({ id: "response-assertions", name: "Response assertions", request: checked.value, assertions: assertions.value });
-  return playgroundJson({ result: publicTestResult(result, redact) });
+  return playgroundJson({ result: publicTestResult(result, playgroundRedactor([checked.value], secretValues, result.response ? [result.response] : [])) });
 }

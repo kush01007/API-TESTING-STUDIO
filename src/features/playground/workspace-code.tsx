@@ -1,9 +1,9 @@
 /** Purpose: Edits JSON and displays redacted code with consistent formatting and copy controls. */
 
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyField, historyKeymap } from "@codemirror/commands";
 import { json } from "@codemirror/lang-json";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Transaction, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, lineNumbers, placeholder as editorPlaceholder } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { Check, Copy, ListTree } from "lucide-react";
@@ -62,26 +62,26 @@ export function parseJson(text: string): unknown {
   });
 }
 
-export function JsonEditor({ value, onChange, label, disabled = false, compact = false, fill = false, placeholder, error, validateWhileEditing = true }: {
+/** Optional per-open-tab memory. Never serialize this reference to storage or an API. */
+export type JsonEditorSessionRef = { current: { doc: string; state: ReturnType<EditorState["toJSON"]>; top: number; left: number } | null };
+
+export function JsonEditor({ value, onChange, label, disabled = false, compact = false, fill = false, placeholder, error, validateWhileEditing = true, editorExtensions = [], sessionRef }: {
   value: string; onChange: (value: string) => void; label: string; disabled?: boolean; compact?: boolean; fill?: boolean;
-  placeholder?: string; error?: string; validateWhileEditing?: boolean;
+  placeholder?: string; error?: string; validateWhileEditing?: boolean; editorExtensions?: Extension; sessionRef?: JsonEditorSessionRef;
 }) {
   const errorId = useId();
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const readOnly = useRef(new Compartment());
   const validation = useRef(new Compartment());
-  const initial = useRef({ value, disabled, label, placeholder });
+  const initial = useRef({ value, disabled, label, placeholder, editorExtensions, sessionRef });
   const updateValue = useRef(onChange);
   useEffect(() => { updateValue.current = onChange; }, [onChange]);
   useEffect(() => {
     if (!host.current) return;
     const start = initial.current;
-    const editor = new EditorView({
-      doc: start.value,
-      parent: host.current,
-      extensions: [lineNumbers(), history(), keymap.of([...defaultKeymap, ...historyKeymap]), json(),
-        syntaxHighlighting(highlight), drawSelection({ drawRangeCursor: false }),
+    const extensions: Extension = [lineNumbers(), history(), keymap.of([...defaultKeymap, ...historyKeymap]), json(),
+        syntaxHighlighting(highlight), drawSelection({ drawRangeCursor: false }), start.editorExtensions,
         editorStyle, EditorView.contentAttributes.of({ "aria-label": start.label, spellcheck: "false" }),
         ...(start.placeholder ? [editorPlaceholder(start.placeholder)] : []),
         validation.current.of([]),
@@ -90,10 +90,32 @@ export function JsonEditor({ value, onChange, label, disabled = false, compact =
           if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(externalChange))) {
             updateValue.current(update.state.doc.toString());
           }
-        })],
-    });
+        })];
+    const previous = start.sessionRef?.current;
+    // A changed document invalidates the cached history. Rebuild extensions so
+    // callbacks always belong to this mounted editor rather than the old view.
+    const restored = previous && previous.doc === start.value ? previous : undefined;
+    let state: EditorState;
+    try {
+      state = restored ? EditorState.fromJSON(restored.state, { extensions }, { history: historyField })
+        : EditorState.create({ doc: start.value, extensions });
+    } catch {
+      state = EditorState.create({ doc: start.value, extensions });
+    }
+    const editor = new EditorView({ state, parent: host.current });
     view.current = editor;
-    return () => { view.current = null; editor.destroy(); };
+    const frame = restored ? requestAnimationFrame(() => {
+      editor.scrollDOM.scrollTop = restored.top;
+      editor.scrollDOM.scrollLeft = restored.left;
+    }) : undefined;
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      if (start.sessionRef) start.sessionRef.current = {
+        doc: editor.state.doc.toString(), state: editor.state.toJSON({ history: historyField }),
+        top: editor.scrollDOM.scrollTop, left: editor.scrollDOM.scrollLeft,
+      };
+      view.current = null; editor.destroy();
+    };
   }, []);
   useEffect(() => {
     const editor = view.current;
@@ -108,12 +130,11 @@ export function JsonEditor({ value, onChange, label, disabled = false, compact =
     view.current?.dispatch({ effects: readOnly.current.reconfigure([EditorState.readOnly.of(disabled), EditorView.editable.of(!disabled)]) });
   }, [disabled]);
 
-  let formatted: string | undefined;
-  let invalid = false;
-  if (value.trim()) {
-    try { formatted = JSON.stringify(parseJson(value), null, 2); }
-    catch { invalid = true; }
-  }
+  const { formatted, invalid } = useMemo(() => {
+    if (!value.trim()) return { formatted: undefined, invalid: false };
+    try { return { formatted: JSON.stringify(parseJson(value), null, 2), invalid: false }; }
+    catch { return { formatted: undefined, invalid: true }; }
+  }, [value]);
   const errorMessage = error ?? (validateWhileEditing && invalid && !disabled ? "Enter valid JSON with finite numbers." : undefined);
   useEffect(() => {
     view.current?.dispatch({ effects: validation.current.reconfigure(errorMessage

@@ -22,6 +22,8 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
   const bindings = new Map(environment?.values);
   const disabled = new Set(environment?.disabled);
   const unconfigured = new Set(environment?.unconfigured);
+  const secrets = new Set(environment?.secrets);
+  const privateValues = new Set(environment?.privateValues);
   const results: WorkflowStepResult[] = [];
   let status: WorkflowResult["status"] = "PASS";
 
@@ -34,7 +36,7 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
     try {
       if (remaining() < 1) throw new Error("The chain reached its total timeout.");
       if (step.assertions.length === 0) throw new Error("The step needs an assertion.");
-      const resolved = resolveRequest(step.request, bindings, { disabled, unconfigured, secrets: environment?.secrets, privateValues: environment?.privateValues });
+      const resolved = resolveRequest(step.request, bindings, { disabled, unconfigured, secrets, privateValues });
       const checked = checkRequest?.(resolved);
       if (checked && !checked.ok) throw new Error(checked.message);
       const request = checked?.value ?? resolved;
@@ -66,11 +68,16 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
         names.add(name);
       }
       if (remaining() < 1) throw new Error("The chain reached its total timeout.");
-      for (const { name, value } of extracted) {
+      for (const { name, value, sensitive } of extracted) {
         variables.set(name, value);
         bindings.set(name, value);
         disabled.delete(name);
         unconfigured.delete(name);
+        if (sensitive) {
+          secrets.add(name);
+          // Prevent a later extraction under another name from exposing the same scalar secret in a URL.
+          if (value !== null && typeof value !== "object") privateValues.add(String(value));
+        }
       }
       result.variables = extracted;
       result.status = "PASS";

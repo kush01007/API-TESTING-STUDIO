@@ -53,7 +53,16 @@ export function validateWorkflow(value: unknown): Validation<WorkflowConfig> {
       timeoutMs: timeoutMs as number | undefined, headers: headers as HttpRequest["headers"] },
     assertions: assertions.value, extract });
   }
-  return { ok: true, value: { steps, timeoutMs } };
+  // Guard credentials before execution, not only in public-result redaction.
+  // Ordinary header variables (for example, a product ID) may also be used in URLs.
+  const credentialVariables = new Set(steps.flatMap((step) => [
+    ...Object.values(step.request.auth ?? {}),
+    ...Object.entries(step.request.headers ?? {}).filter(([name]) => isSensitiveName(name)).map(([, value]) => value),
+  ].flatMap(variableNames)));
+  const guardedSteps = steps.map((step) => ({ ...step, extract: step.extract?.map((rule) => ({ ...rule,
+    sensitive: Boolean(rule.sensitive || credentialVariables.has(rule.name) || isSensitiveName(rule.name) || isSensitiveName(rule.path)),
+  })) }));
+  return { ok: true, value: { steps: guardedSteps, timeoutMs } };
 }
 
 export function publicWorkflowResult(config: WorkflowConfig, result: WorkflowResult, environmentSecrets: readonly JsonValue[] = []): WorkflowResult {

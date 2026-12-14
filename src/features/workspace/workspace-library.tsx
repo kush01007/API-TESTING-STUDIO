@@ -5,8 +5,9 @@ import { duplicateWorkspaceRequest, loadWorkspaceRequest, renameWorkspaceRequest
 import { ChevronRight, Folder, FolderKanban, FolderOpen, FolderPlus, Plus, RefreshCw } from "lucide-react";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { ActionMenu, Button, LoadingState, MethodTag, Notice } from "@/features/playground/workspace-controls";
+import { ActionMenu, Button, Dropdown, LoadingState, MethodTag, Notice } from "@/features/playground/workspace-controls";
 import { OverflowLabel } from "@/features/playground/workspace-tooltip";
+import { Dialog } from "@/features/workbench/controls";
 import type { CollectionSummary, ProjectSummary, RequestSummary, SavedDraft, SavedRequest } from "./workspace-data";
 import type { ProjectCatalog } from "./project-catalog";
 
@@ -26,8 +27,9 @@ function collectionChoices(items: CollectionSummary[]): { id: string; name: stri
   return items.flatMap(({ id, name, children }) => [{ id, name }, ...collectionChoices(children)]);
 }
 
-export function WorkspaceDialog({ dialog, collections, initialCollection, onClose, collectionLabel = "Folder" }: {
-  dialog: WorkspaceDialogConfig; collections: { id: string; name: string }[]; initialCollection: string | null; collectionLabel?: string; onClose: () => void;
+export function WorkspaceDialog({ dialog, collections, initialCollection, onClose, collectionLabel = "Folder", appearance }: {
+  dialog: WorkspaceDialogConfig; collections: { id: string; name: string }[]; initialCollection: string | null;
+  collectionLabel?: string; appearance?: "workbench"; onClose: () => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -36,6 +38,7 @@ export function WorkspaceDialog({ dialog, collections, initialCollection, onClos
   const [collectionId, setCollection] = useState<string | null>(initialCollection);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const workbench = appearance === "workbench";
   useEffect(() => {
     const element = modal.current;
     element?.showModal();
@@ -52,6 +55,35 @@ export function WorkspaceDialog({ dialog, collections, initialCollection, onClos
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not complete the workspace change.");
     } finally { setPending(false); }
+  }
+  if (workbench) {
+    const fields = <>
+        {dialog.name !== undefined && <div className="dp-field">
+          <label htmlFor={`${titleId}-name`}>Name</label>
+          <input id={`${titleId}-name`} className="studio-control" data-initial-focus value={name} required maxLength={100}
+            disabled={pending} onChange={(event) => setName(event.target.value)} />
+        </div>}
+        {dialog.description !== undefined && <div className="dp-field">
+          <label htmlFor={`${titleId}-description`}>Description</label>
+          <textarea id={`${titleId}-description`} className="studio-control" rows={3} maxLength={500}
+            value={description} disabled={pending} onChange={(event) => setDescription(event.target.value)} />
+        </div>}
+        {dialog.chooseCollection && <div className="dp-field">{collectionLabel}
+          <Dropdown label={collectionLabel} value={collectionId ?? ""} disabled={pending}
+            options={[{ value: "", label: "Project root" }, ...collections.map(({ id, name }) => ({ value: id, label: name }))]}
+            onChange={(id) => setCollection(id || null)} />
+        </div>}
+        {error && <p role="alert" className="dp-field-error">{error}</p>}
+    </>;
+    return <Dialog title={dialog.title} description={dialog.warning} close={() => { if (!pending) onClose(); }} locked={pending} restoreFocus>
+      <form onSubmit={submit}>
+        {dialog.description === undefined ? fields : <div className="dp-settings-form">{fields}</div>}
+        <div className="dp-dialog-actions">
+          <Button data-initial-focus={dialog.name === undefined ? "" : undefined} onClick={onClose} disabled={pending}>Cancel</Button>
+          <Button type="submit" variant={dialog.danger ? "danger" : "primary"} disabled={pending}>{pending ? "Working…" : dialog.action}</Button>
+        </div>
+      </form>
+    </Dialog>;
   }
   return createPortal(<dialog ref={modal} aria-labelledby={titleId} className="studio-dialog"
     onCancel={(event) => { event.preventDefault(); if (!pending) onClose(); }}>

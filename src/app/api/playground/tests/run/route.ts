@@ -31,8 +31,12 @@ export async function POST(request: Request): Promise<Response> {
     test.request = checked.value;
   }
 
-  const redact = playgroundRedactor(generated.value.map((test) => test.request), secretValues);
-  if (testId !== undefined) return playgroundJson({ result: publicTestResult(await runTest(tests[0]), redact) });
+  const requests = generated.value.map((test) => test.request);
+  if (testId !== undefined) {
+    const result = await runTest(tests[0]);
+    return playgroundJson({ result: publicTestResult(result, playgroundRedactor(requests, secretValues, result.response ? [result.response] : [])) });
+  }
   const suite = await runSuite(tests);
+  const redact = playgroundRedactor(requests, secretValues, suite.results.flatMap((result) => result.response ? [result.response] : []));
   return playgroundJson({ ...suite, results: suite.results.map((result) => publicTestResult(result, redact)) });
 }

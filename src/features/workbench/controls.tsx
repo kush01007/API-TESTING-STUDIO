@@ -1,6 +1,6 @@
 /** Purpose: Shares compact controls, feedback and keyboard-operable dividers across the Studio workbench. */
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Button } from "@/features/playground/workspace-controls";
 import { Braces, Check, CircleAlert, Info, Search, X } from "lucide-react";
 
@@ -40,19 +40,55 @@ export function ActionButton({ reason, onClick, ...props }: ComponentProps<typeo
 }
 
 export type NameInput = { value: string; change: (value: string) => void };
-export type NameEditor = { input: NameInput; commit: (name: string) => void; cancel: (restoreFocus: boolean) => void; pending?: boolean };
+export type NameEditor = { input: NameInput; commit: (name: string, restoreFocus?: boolean) => void; cancel: (restoreFocus: boolean) => void; pending?: boolean };
 
-export function InlineName({ label, input: draft, commit, cancel, pending, placeholder = "Enter name" }: NameEditor & { label: string; placeholder?: string }) {
+export function InlineName({ label, input: draft, commit, cancel, pending, placeholder = "Enter name", finishOnOutside = false, createRow = false }: NameEditor & { label: string; placeholder?: string; finishOnOutside?: boolean; createRow?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const hint = useId();
   const [invalid, setInvalid] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const outsideHandled = useRef(false);
+  const pointerDown = useRef(false);
+  function finishOutside() {
+    if (!finishOnOutside || pending || outsideHandled.current) return;
+    outsideHandled.current = true;
+    const name = input.current?.value.trim();
+    if (name) commit(name, false);
+    else cancel(false);
+  }
+  const finishOutsideClick = useEffectEvent(finishOutside);
+  useEffect(() => {
+    if (!finishOnOutside) return;
+    function beginPointer() { pointerDown.current = true; }
+    function endPointer() { pointerDown.current = false; }
+    function outside(event: MouseEvent) {
+      pointerDown.current = false;
+      if (event.target instanceof Node && form.current && !form.current.contains(event.target)) finishOutsideClick();
+    }
+    // Defer pointer-triggered completion until click so removing the naming row
+    // cannot shift the tree between pointerdown and pointerup.
+    document.addEventListener("pointerdown", beginPointer, true);
+    document.addEventListener("pointerup", endPointer, true);
+    document.addEventListener("pointercancel", endPointer, true);
+    document.addEventListener("click", outside, true);
+    return () => {
+      document.removeEventListener("pointerdown", beginPointer, true);
+      document.removeEventListener("pointerup", endPointer, true);
+      document.removeEventListener("pointercancel", endPointer, true);
+      document.removeEventListener("click", outside, true);
+    };
+  }, [finishOnOutside]);
   useLayoutEffect(() => {
     input.current?.focus();
     input.current?.select();
   }, []);
-  return <form className="dp-inline-name" noValidate onSubmit={(event) => {
+  return <form ref={form} className="dp-inline-name" data-explorer-create={createRow || undefined} noValidate onFocus={() => { outsideHandled.current = false; }}
+    onBlur={(event) => {
+      // A keyboard focus change out of the entire form commits/cancels; moving to its buttons does not.
+      if (finishOnOutside && !pointerDown.current && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) finishOutside();
+    }} onSubmit={(event) => {
     event.preventDefault();
-    if (pending) return;
+    if (pending || outsideHandled.current) return;
     const field = input.current;
     const name = field?.value.trim();
     if (!name) {
@@ -66,7 +102,7 @@ export function InlineName({ label, input: draft, commit, cancel, pending, place
   }}>
     <input ref={input} aria-label={label} placeholder={placeholder} aria-describedby={hint} aria-invalid={invalid || undefined}
       value={draft.value} readOnly={pending} maxLength={100} spellCheck={false} enterKeyHint="done" autoComplete="off"
-      onChange={(event) => { event.currentTarget.setCustomValidity(""); setInvalid(false); draft.change(event.currentTarget.value); }} onKeyDown={(event) => {
+      onChange={(event) => { outsideHandled.current = false; event.currentTarget.setCustomValidity(""); setInvalid(false); draft.change(event.currentTarget.value); }} onKeyDown={(event) => {
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (!pending) cancel(true); }
         if (event.key === "Enter" && !event.nativeEvent.isComposing) {
           event.preventDefault();
@@ -75,8 +111,8 @@ export function InlineName({ label, input: draft, commit, cancel, pending, place
         }
       }} />
     <span className="dp-inline-tools">
-      <Button type="submit" variant="quiet" aria-label="Confirm name" aria-busy={pending || undefined} disabled={pending}><Check size={14} /></Button>
-      <Button variant="quiet" aria-label="Cancel naming" disabled={pending} onClick={() => cancel(true)}><X size={14} /></Button>
+      {!finishOnOutside && <Button type="submit" variant="quiet" aria-label="Confirm name" aria-busy={pending || undefined} disabled={pending}><Check size={14} /></Button>}
+      <Button type="button" variant="quiet" aria-label="Cancel naming" disabled={pending} onClick={() => cancel(true)}><X size={14} /></Button>
     </span>
     <span id={hint} className="sr-only">{invalid ? "Enter a name to continue. " : ""}Press Enter to confirm or Escape to cancel.</span>
   </form>;
@@ -116,20 +152,26 @@ export function Divider({ axis, label, value, min, max, onChange, reset }: {
     }}><span aria-hidden="true" />{reset && <small id={hint} className="sr-only">Use arrow keys to resize. Press Enter or double-click to reset.</small>}</div>;
 }
 
-export function Dialog({ title, description, close, children }: { title: string; description?: string; close: () => void; children: ReactNode }) {
+export function Dialog({ title, description, close, children, locked = false, restoreFocus = false }: {
+  title: string; description?: string; close: () => void; children: ReactNode; locked?: boolean; restoreFocus?: boolean;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
     const dialog = ref.current;
+    const trigger = document.activeElement;
     dialog?.showModal();
     dialog?.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
-    return () => dialog?.close();
-  }, []);
+    return () => {
+      dialog?.close();
+      if (restoreFocus && trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, [restoreFocus]);
   return <dialog ref={ref} className="dp-dialog" aria-labelledby={id} aria-describedby={description ? `${id}-description` : undefined}
     onCancel={(event) => { event.preventDefault(); close(); }}
     onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="dp-dialog-inner">
-      <header><h2 id={id}>{title}</h2><Button variant="quiet" aria-label="Close dialog" onClick={close}><X size={16} /></Button></header>
+      <header><h2 id={id}>{title}</h2><Button variant="quiet" aria-label="Close dialog" onClick={close} disabled={locked || undefined}><X size={16} /></Button></header>
       {description && <p id={`${id}-description`}>{description}</p>}
       {children}
     </div>

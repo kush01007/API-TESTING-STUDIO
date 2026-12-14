@@ -4,7 +4,22 @@
 
 The Workbench is now the primary application at `/`. The former Playground is preserved at `/legacy` for authenticated development reference. `/design-preview` retains the approved development-only visual blueprint with its mock interactions and future screens. The former `/workbench` integration route was removed at cutover. See the [Codebase Guide](CODEBASE_GUIDE.md) and [design preview notes](design-preview/README.md). The audit matrix and Phase 1–3 checkpoints below describe their historical implementation.
 
+## Approved presentation recovery
+
+Use the original Design Preview DOM, class names, shared primitives and CSS declarations as the starting point for all four recovery phases. Bind them to the current controllers and API contracts. Prefer inserting a newer action into the original menu, toolbar or inspector. Carry forward only the layout requirements that depend on real functionality or that the developer explicitly approved, such as recursive Explorer guides and independent selection and drag states. Preserve the independent preview and legacy references.
+
+| Recovery phase | Original presentation source |
+| --- | --- |
+| 1. Shell, Projects, Explorer and tabs | `design-studio.tsx`, `management-views.tsx`, `explorer.tsx`, `preview-controls.tsx` and the original shared dropdowns and menus. |
+| 2. Request and Response | `request-editor.tsx`, `preview-code-editor.tsx` and the approved editor, split, result and utility declarations. |
+| 3. Testing, Workflows, Regression and OpenAPI | `testing-views.tsx`, `workflow-view.tsx` and `import-view.tsx`, including their inspectors, tables and empty states. |
+| 4. Environments, workspace and account settings | `environment-view.tsx` and `management-views.tsx`, including their navigation, forms and management tables. |
+
+Before accepting a slice, compare its rendered DOM and computed styles in equivalent fixture states. Check portaled panels, item widths and padding, hover and keyboard focus, selected and disabled states, and typography and borders in Light and Dark. Record each remaining difference with the live behavior that requires it. Matching shell geometry alone does not verify presentation parity. [Phase 1 recovery record](design-preview/PHASE_1_RECOVERY.md) · [Phase 2 recovery record](design-preview/PHASE_2_RECOVERY.md)
+
 ## Phase 1 checkpoint
+
+The approved recovery work for Testing, Regression, Workflows and OpenAPI is documented in the [Phase 3 recovery record](design-preview/PHASE_3_RECOVERY.md).
 
 The approved Electric Blue preview supplies the presentation and interaction design. The existing application supplies the behavior and data contracts. Phase 1 audited both implementations. Phase 2 starts after explicit approval.
 
@@ -344,11 +359,13 @@ Automatic review rejected the live Neon write walkthrough because it could not v
 
 ### Phase 4 — Verification, cleanup and cutover
 
+See the [Phase 4 recovery and product review](design-preview/PHASE_4_RECOVERY.md) for the Environments and Management integration, disposable Neon and Chromium results, and remaining product recommendations. The primary Workbench still serves `/`. The Design Preview and Legacy routes remain development references.
+
 1. The authenticated Workbench is served from `src/app/page.tsx`; `src/app/legacy/page.tsx` retains the old Playground behind development and workspace authentication checks.
 2. The former `/workbench` integration route was removed. `/design-preview` and its isolated modules were restored from the pre-cutover Git checkpoint after this phase to preserve the visual blueprint.
 3. Preserve sandbox-only execution restrictions and all existing account, invitation, workspace and project authorization checks. Do not route new feature development to the legacy application.
 4. The local database status was independently confirmed by the developer as seven migrations, up to date. Verify application-level persistence and remove only the specifically authorized disposable project after confirming its identity. Do not reapply migrations.
-5. Run final automated, build and focused route checks. Review the accumulated worktree and retain a recoverable checkpoint before deleting legacy or prototype source.
+5. Record the final automated, build and focused route checks with the review evidence. Keep the development references available for comparison.
 
 ## Acceptance checklist
 

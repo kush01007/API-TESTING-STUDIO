@@ -2,8 +2,8 @@
 
 import { useMemo } from "react";
 import { requestAuth } from "@/features/playground/playground-auth";
-import { PlaygroundRegression, REGRESSION_EXAMPLE_URL } from "@/features/playground/playground-regression";
-import { PlaygroundTests } from "@/features/playground/playground-tests";
+import { PlaygroundRegression, REGRESSION_EXAMPLE_URL } from "./regression-view";
+import { PlaygroundTests } from "./testing-view";
 import { buildRequestDraft, registrationUrl } from "@/features/playground/request-draft";
 import type { EnvironmentScope } from "@/features/workspace/environment-data";
 import { replyIsStale, requestEvidenceKey, type RequestTab } from "./request-tabs";

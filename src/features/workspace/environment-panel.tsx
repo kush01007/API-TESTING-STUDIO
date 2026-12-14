@@ -1,14 +1,17 @@
 /** Purpose: Edits project environments and supplies compact selection and safe variable feedback. */
 
-import { FolderKanban, Layers, Plus, Trash2 } from "lucide-react";
+import { FolderKanban, Globe2, KeyRound, Layers, Plus, Trash2 } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
+import { ActionMenu } from "@/features/workbench/action-menu";
+import { Blank, SearchField, SearchMatch } from "@/features/workbench/controls";
+import { PageHeading } from "@/features/workbench/page-heading";
 import { resolveUrl, validVariableTemplate, variableNames } from "@/engine/chaining/variableResolver";
 import { SANDBOX_ORIGIN } from "@/features/playground/playground-config";
 import { isSensitiveName } from "@/features/playground/sensitive-fields";
 import { Button, ConfirmButton, Dropdown, EmptyState, LoadingState, Notice } from "@/features/playground/workspace-controls";
 import type { useProjectEnvironments } from "./environment-client";
 import { MAX_ENVIRONMENT_VARIABLES, MAX_VARIABLE_LENGTH, publicEnvironmentBindings, validateEnvironmentVariables, type EnvironmentDetails } from "./environment-data";
-import { WorkspaceDialog } from "./workspace-library";
+import { WorkspaceDialog, type WorkspaceDialogConfig } from "./workspace-library";
 import { teamRequest, WorkspaceRequestError } from "./team-client";
 
 type Catalog = ReturnType<typeof useProjectEnvironments>;
@@ -64,9 +67,11 @@ function toDraft(record: EnvironmentDetails): Draft {
     value: row.type === "text" ? row.value : "", configured: row.type === "secret" && row.configured })) };
 }
 
-export function EnvironmentPanel({ workspaceId, projectId, projectName, catalog, readOnly, onDirty, projectCount, projectLoading, projectError, chooseProject, createProject, retryProjects, onAccessError }: {
+export function EnvironmentPanel({ workspaceId, projectId, projectName, catalog, readOnly, onDirty, projectCount, projectLoading, projectError, chooseProject, createProject, retryProjects, onAccessError, onSaving, workbench = false }: {
   workspaceId?: string; projectId?: string; projectName?: string; catalog: Catalog; readOnly: boolean; onDirty: (dirty: boolean) => void;
   onAccessError?: (status: number) => void;
+  workbench?: boolean;
+  onSaving?: (saving: boolean) => void;
   projectCount?: number; projectLoading: boolean; projectError: string; chooseProject: () => void; createProject?: () => void; retryProjects: () => void;
 }) {
   const title = useId();
@@ -77,7 +82,15 @@ export function EnvironmentPanel({ workspaceId, projectId, projectName, catalog,
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [copying, setCopying] = useState(false);
+  const [baseline, setBaseline] = useState<Draft>();
+  const [search, setSearch] = useState("");
+  const [dialog, setDialog] = useState<WorkspaceDialogConfig>();
   const setEdited = (value: boolean) => { setDirty(value); onDirty(value); };
+  function reset(next?: Draft) {
+    setDraft(next);
+    setBaseline(next);
+    setEdited(false);
+  }
 
   function panelError(problem: unknown, fallback: string) {
     if (problem instanceof WorkspaceRequestError && [401, 403].includes(problem.status)) onAccessError?.(problem.status);
@@ -88,21 +101,22 @@ export function EnvironmentPanel({ workspaceId, projectId, projectName, catalog,
     return !dirty || window.confirm("Discard unsaved changes to this environment?");
   }
 
-  async function open(id: string) {
-    if (busy || !openAllowed()) return;
+  async function open(id: string, reload = false) {
+    if (busy || (workbench && id === draft?.id && !reload) || !openAllowed()) return;
     if (!id) { setDraft(undefined); setEdited(false); return; }
     setOperation("opening");
     setError("");
     setNotice("");
-    try { setDraft(toDraft(await catalog.load(id))); setEdited(false); }
+    try { reset(toDraft(await catalog.load(id))); }
     catch (problem) { panelError(problem, "Could not open the environment."); }
     finally { setOperation(null); }
   }
 
   function edit(next: Draft) {
     setDraft(next);
-    setEdited(true);
+    setEdited(!workbench || JSON.stringify(next) !== JSON.stringify(baseline));
     setNotice("");
+    if (workbench) setError("");
   }
 
   function changeVariable(next: VariableDraft) {
@@ -111,43 +125,164 @@ export function EnvironmentPanel({ workspaceId, projectId, projectName, catalog,
 
   function create() {
     if (!openAllowed()) return;
-    setDraft({ name: "", variables: [] });
-    setEdited(false);
+    reset({ name: "", variables: [] });
     setError("");
     setNotice("");
+  }
+
+  async function persist(next: Draft) {
+    const variables = validateEnvironmentVariables(next.variables.map(({ id, name, type, enabled, value }) =>
+      ({ id, name, type, enabled, value: type === "text" || value ? value : undefined })));
+    const saved = await teamRequest<EnvironmentDetails>("environments", next.id ? "PATCH" : "POST", {
+      projectId, environmentId: next.id, name: next.name, revision: next.revision, variables,
+    }, undefined, workspaceId);
+    catalog.remember(saved);
+    return saved;
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!projectId || !draft || readOnly || busy) return;
     setOperation("saving");
+    onSaving?.(true);
     setError("");
     setNotice("");
     try {
-      const variables = validateEnvironmentVariables(draft.variables.map(({ id, name, type, enabled, value }) =>
-        ({ id, name, type, enabled, value: type === "text" || value ? value : undefined })));
-      const saved = await teamRequest<EnvironmentDetails>("environments", draft.id ? "PATCH" : "POST", {
-        projectId, environmentId: draft.id, name: draft.name, revision: draft.revision, variables,
-      }, undefined, workspaceId);
-      catalog.remember(saved);
-      setDraft(toDraft(saved));
-      setEdited(false);
+      reset(toDraft(await persist(draft)));
       setNotice("Environment saved.");
     } catch (problem) { panelError(problem, "Could not save the environment."); }
-    finally { setOperation(null); }
+    finally { setOperation(null); onSaving?.(false); }
   }
 
-  async function remove(id: string) {
+  async function remove(id: string, insideDialog = false) {
     setOperation("deleting");
     setError("");
     try {
       await teamRequest("environments", "DELETE", { projectId, environmentId: id }, undefined, workspaceId);
       catalog.forget(id);
-      setDraft(undefined);
-      setEdited(false);
+      if (draft?.id === id) reset();
       setNotice("Environment deleted.");
-    } catch (problem) { panelError(problem, "Could not delete the environment."); }
+    } catch (problem) {
+      panelError(problem, "Could not delete the environment.");
+      if (insideDialog) throw problem;
+    }
     finally { setOperation(null); }
+  }
+
+  if (workbench) {
+    const rows = catalog.data?.environments ?? [];
+    const active = catalog.data?.activeId;
+    const matches = rows.filter(({ name }) => name.toLowerCase().includes(search.trim().toLowerCase()));
+    const locked = readOnly || busy;
+    function changeName(mode: "create" | "rename" | "duplicate", row?: (typeof rows)[number]) {
+      if (locked || ((mode !== "rename" || row?.id === draft?.id) && !openAllowed())) return;
+      const action = mode === "create" ? "Create" : mode === "rename" ? "Rename" : "Duplicate";
+      setDialog({
+        title: mode === "create" ? "New environment" : `${action} environment`, action,
+        name: mode === "duplicate" ? `${row!.name.slice(0, 95)} copy` : row?.name ?? "",
+        warning: mode === "duplicate" ? "The copy keeps text values. Set new values for its secret variables." : undefined,
+        run: async (name) => {
+          if (mode === "rename" && name.trim() === row!.name) return;
+          try {
+            const saved = mode === "duplicate"
+              ? await teamRequest<EnvironmentDetails>("environments", "POST", { projectId, name, sourceId: row!.id }, undefined, workspaceId)
+              : await persist(mode === "rename" ? { ...toDraft(await catalog.load(row!.id)), name } : { name, variables: [] });
+            if (mode === "duplicate") catalog.remember(saved);
+            if (mode !== "rename" || row?.id === draft?.id || !draft) reset(toDraft(saved));
+            setError("");
+            setNotice(mode === "duplicate" ? "Environment duplicated. Configure its secret values before using them." : mode === "rename" ? "Environment renamed." : "Environment created.");
+          } catch (problem) {
+            if (problem instanceof WorkspaceRequestError && [401, 403].includes(problem.status)) onAccessError?.(problem.status);
+            throw problem;
+          }
+        },
+      });
+    }
+    return <div className="dp-page dp-workpage">
+      <PageHeading icon={<Globe2 size={20} />} title="Environments" description={projectName ? `Variable presets for ${projectName}.` : "Environment presets belong to a project."}
+        action={projectId && catalog.data && !readOnly && <Button variant="primary" disabled={busy} onClick={() => changeName("create")}><Plus size={15} />New environment</Button>} />
+      {!projectId ? projectError ? <Notice tone="error" action={<Button onClick={retryProjects}>Retry</Button>}>{projectError}</Notice>
+        : projectLoading ? <LoadingState>Loading projects…</LoadingState>
+        : <Blank title={projectCount ? "Choose a project" : "No projects yet"} action={projectCount ? <Button onClick={chooseProject}>Browse projects</Button>
+          : createProject && <Button onClick={createProject}>Create project</Button>}>Select a project to manage its variable presets.</Blank>
+        : <div className="dp-workgrid dp-environment-grid">
+          <aside className="dp-worknav" aria-label="Environment explorer">
+            <div className="dp-pane-heading"><h2>Environment explorer</h2></div>
+            <SearchField label="Find environments" value={search} onChange={setSearch} />
+            {matches.map((row) => <div className="dp-manage-row" data-selected={draft?.id === row.id} key={row.id}>
+              <button type="button" aria-pressed={draft?.id === row.id} disabled={busy} onClick={() => void open(row.id)}>
+                <Globe2 size={14} aria-hidden="true" /><SearchMatch text={row.name} query={search} truncate />
+                {dirty && draft?.id === row.id && <span className="dp-dot" aria-label="Unsaved changes" />}
+                {row.id === active && <span className="dp-count">Active</span>}
+              </button>
+              {!readOnly && <ActionMenu label={`Actions for ${row.name}`} actions={[
+                { label: "Rename", disabled: busy, run: () => changeName("rename", row) },
+                { label: "Duplicate", disabled: busy, run: () => changeName("duplicate", row) },
+                { label: "Delete", disabled: busy, danger: true, run: () => setDialog({
+                  title: "Delete environment?",
+                  warning: `Remove ${row.name} and its variables. This clears the selection for all members using it.${dirty && draft?.id === row.id ? " Unsaved variable edits will be discarded." : ""}`,
+                  action: "Delete environment", danger: true, run: () => remove(row.id, true),
+                }) },
+              ]} />}
+            </div>)}
+            {search.trim() && !matches.length && <Blank title="No matching environments" action={<Button onClick={() => setSearch("")}>Clear search</Button>}>Try another preset name.</Blank>}
+          </aside>
+          <section className="dp-workpane" aria-label="Variable editor">
+            <div className="dp-pane-heading"><div><h2>{draft?.name ?? "Variables"}</h2><p>{readOnly ? "Read-only access to project variables." : "Available to requests and execution tools in this project."}</p></div>
+              <div className="dp-actions">
+                {dirty && <span className="dp-status" data-tone="warning" role="status">Unsaved changes</span>}
+                {draft?.id && <Button disabled={busy || catalog.choosing || active === draft.id} onClick={() => void catalog.choose(draft.id!)}>{active === draft.id ? "Active environment" : "Set active"}</Button>}
+                {active && <Button variant="quiet" disabled={busy || catalog.choosing} onClick={() => void catalog.choose("")}>Clear active</Button>}
+              </div>
+            </div>
+            <form className="dp-pane-body dp-env-form" onSubmit={save}>
+              {catalog.error && <Notice tone="error" action={<Button onClick={catalog.retry}>Retry</Button>}>{catalog.error}</Notice>}
+              {error && <Notice tone="error" action={draft?.id && <Button disabled={busy} onClick={() => void open(draft.id!, true)}>Reload environment</Button>}>{error}</Notice>}
+              {notice && <Notice tone="success">{notice}</Notice>}
+              {operation === "opening" || !catalog.data && !catalog.error ? <LoadingState>Loading environment…</LoadingState>
+                : draft ? <>
+                <div className="dp-pane-toolbar"><h3>Variables <span className="dp-count">{draft.variables.length}</span></h3>
+                  {!readOnly && <Button disabled={busy || draft.variables.length >= MAX_ENVIRONMENT_VARIABLES}
+                    onClick={() => edit({ ...draft, variables: [...draft.variables, { localId: crypto.randomUUID(), name: "", type: "text", value: "", enabled: true, configured: false }] })}><Plus size={14} />Add variable</Button>}
+                </div>
+                {draft.variables.length ? <div className="dp-table-wrap" tabIndex={0} role="region" aria-label="Environment variables">
+                  <table className="dp-table dp-variables"><thead><tr><th>Enabled</th><th>Name</th><th>Type</th><th>Value</th>{!readOnly && <th aria-label="Actions" />}</tr></thead>
+                    <tbody>{draft.variables.map((row, index) => {
+                      const label = row.name || `variable ${index + 1}`;
+                      const patch = (change: Partial<VariableDraft>) => changeVariable({ ...row, ...change });
+                      return <tr key={row.localId}>
+                        <td><input type="checkbox" aria-label={`Enable ${label}`} checked={row.enabled} disabled={locked} onChange={(event) => patch({ enabled: event.target.checked })} /></td>
+                        <td><input aria-label={`Variable ${index + 1} name`} className="studio-control" required maxLength={64} pattern="[A-Za-z_][A-Za-z0-9_]*"
+                          value={row.name} readOnly={locked} onChange={(event) => patch({ name: event.target.value })} /></td>
+                        <td><Dropdown label={`Type for ${label}`} value={row.type} disabled={locked} options={[{ value: "text", label: "Text" }, { value: "secret", label: "Secret" }]}
+                          onChange={(type) => { if (type !== row.type) patch({ type, value: "", configured: false }); }} /></td>
+                        <td><input aria-label={row.name === "baseUrl" ? "Base URL" : `Value for ${label}`} type={row.type === "secret" ? "password" : "text"} autoComplete="off"
+                          className="studio-control" value={row.value} maxLength={MAX_VARIABLE_LENGTH} readOnly={locked}
+                          placeholder={row.type === "secret" ? row.configured ? "•••••••• · Stored secret" : "Value required" : "Enter value"} onChange={(event) => patch({ value: event.target.value })} /></td>
+                        {!readOnly && <td><ActionMenu label={`Variable actions for ${label}`} actions={[
+                          { label: "Duplicate", disabled: busy || draft.variables.length >= MAX_ENVIRONMENT_VARIABLES, run: () => edit({ ...draft, variables: [...draft.variables, {
+                            ...row, id: undefined, localId: crypto.randomUUID(), name: "", configured: false, value: row.type === "secret" ? "" : row.value,
+                          }] }) },
+                          { label: "Remove", danger: true, disabled: busy, run: () => edit({ ...draft, variables: draft.variables.filter((entry) => entry !== row) }) },
+                        ]} /></td>}
+                      </tr>;
+                    })}</tbody>
+                  </table>
+                </div> : <Blank title="No variables yet">{readOnly ? "This environment has no configured variables." : "Add a variable to reuse it in request drafts."}</Blank>}
+                <p className="dp-help-line"><KeyRound size={14} />Use <code>{"{{baseUrl}}"}</code> in request URLs. Secret values are write-only.</p>
+                {!readOnly && <div className="dp-pane-toolbar dp-form-footer">
+                  <Button disabled={busy || !dirty} onClick={() => { if (openAllowed()) { reset(baseline); setError(""); } }}>Discard changes</Button>
+                  <Button variant="primary" type="submit" disabled={busy || !dirty}>{operation === "saving" ? "Saving…" : "Save variables"}</Button>
+                </div>}
+              </> : catalog.data && <Blank title={rows.length ? "Select an environment" : "No environments"}
+                action={!rows.length && !readOnly && <Button onClick={() => changeName("create")}>New environment</Button>}>
+                {rows.length ? "Choose an environment to review its variables." : "Create a preset to organize reusable variables."}
+              </Blank>}
+            </form>
+          </section>
+        </div>}
+      {dialog && <WorkspaceDialog appearance="workbench" collections={[]} initialCollection={null} onClose={() => setDialog(undefined)} dialog={dialog} />}
+    </div>;
   }
 
   return <section aria-labelledby={title} className="mx-auto max-w-5xl space-y-4 pb-4">

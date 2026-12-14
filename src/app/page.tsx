@@ -12,6 +12,7 @@ export const metadata: Metadata = { title: "API Testing Studio" };
 export default async function Home({ searchParams }: { searchParams: Promise<WorkspaceSearchParams> }) {
   const entry = await workspaceEntry(searchParams);
   const [params, account] = await Promise.all([searchParams, getAccountSettings(entry.user.id).catch(() => null)]);
-  return <Workbench {...entry} initialSection={params.view === "account" ? "account" : entry.initialSection}
+  const section = params.view === "account" ? "account" : params.view === "settings" && !entry.initialError ? "settings" : entry.initialSection;
+  return <Workbench {...entry} initialSection={section}
     account={account} googleEnabled={Boolean(googleSettings())} notice={googleNotice(typeof params.google === "string" ? params.google : undefined, true)} />;
 }
