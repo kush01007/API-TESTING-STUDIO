@@ -4,26 +4,29 @@
 
 "use client";
 
-import { playgroundHeaders } from "@/features/playground/playground-request-client";
+import { historyHeaders, playgroundHeaders } from "@/features/playground/playground-request-client";
 import { beginExecution } from "@/features/playground/execution-client";
 import type { EnvironmentScope } from "@/features/workspace/environment-data";
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronRight, FlaskConical, Play, WandSparkles } from "lucide-react";
 import type { HttpRequest, JsonValue, RequestAuth } from "@/engine/types/request.types";
-import { checkedPayload } from "@/engine/executor/requestPayload";
+import { teamRequest } from "@/features/workspace/team-client";
+import { AssertionTable } from "./assertion-table";
+import { SuiteEditor } from "./suite-editor";
 import type { SuiteResult, TestResult } from "@/engine/types/result.types";
 import type { TestCase } from "@/engine/types/test.types";
 import type { ImportedOperation } from "@/lib/imports/openApiMapping";
-import { JSON_TYPES, jsonType, MAX_BOUNDARY_LENGTH, MAX_PLAYGROUND_ASSERTIONS, MAX_PLAYGROUND_TESTS, type FieldSettings, type PlaygroundTestConfig } from "@/features/playground/playground-test-config";
+import { JSON_TYPES, jsonType, MAX_BOUNDARY_LENGTH, MAX_PLAYGROUND_ASSERTIONS, type FieldSettings, type PlaygroundTestConfig } from "@/features/playground/playground-test-config";
 import { AuthTestsEditor, authTestRules, emptyAuthTests, type AuthTestsDraft } from "@/features/playground/playground-auth";
 import { CodeViewer } from "@/features/playground/workspace-code";
 import { Button, Dropdown, EmptyState, ExecutionBadge, ResultDetails, Tabs } from "@/features/playground/workspace-controls";
-import { AssertionEditor, AssertionResults, buildResponseAssertions, type AssertionDraft } from "@/features/playground/workspace-assertions";
+import { AssertionResults, buildResponseAssertions, type AssertionDraft } from "@/features/playground/workspace-assertions";
 import { AutomationLibrary, type SavedItem } from "./automation-library";
-import { RequestJsonEditor } from "./request-code-editor";
 import { Dialog } from "./controls";
+import { ExecutionExport } from "./report-export";
+import { AssistantAction } from "./assistant-entry";
 import type { BodyMode } from "@/features/workspace/advanced-draft";
-import { parseJson } from "@/features/playground/workspace-code";
+import { AiTesting } from "./ai-testing";
 
 type TestPreview = Omit<TestCase, "assertions"> & {
   assertions: ({ type: "status"; expected: number } | { type: Exclude<TestCase["assertions"][number]["type"], "status"> })[];
@@ -88,7 +91,8 @@ function formatBody(body: JsonValue | undefined): string {
   return body === undefined || body === "" ? "Empty body" : typeof body === "string" ? body : JSON.stringify(body, null, 2);
 }
 
-export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, requestKey, registrationDefaults, imported, auth, workspaceId, projectId, requestId, readOnly = false, environment, environmentReady = true, onAccessError }: {
+export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, requestKey, registrationDefaults, imported, auth, workspaceId, projectId, requestId, readOnly = false, environment, environmentReady = true, onAccessError, response, onImported, aiEntry = 0, assertionsView = false }: {
+  assertionsView?: boolean;
   buildRequest: () => HttpRequest;
   bodyText: string;
   bodyMode?: BodyMode;
@@ -102,11 +106,14 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
   environment?: EnvironmentScope;
   environmentReady?: boolean;
   onAccessError?: (status: number) => void;
+  response?: { statusCode: number; body: JsonValue };
+  onImported?: () => void;
+  aiEntry?: number;
 }) {
   const id = useId();
   const [selected, setSelected] = useState<string>();
   const [includeNegative, setIncludeNegative] = useState(true);
-  const [inspector, setInspector] = useState<"details" | "assertions">("details");
+  const [inspector, setInspector] = useState<"request" | "response" | "assertions">("request");
   const inFlight = useRef(false);
   const execution = useRef<ReturnType<typeof beginExecution>>(null);
   useEffect(() => () => execution.current?.abort(), []);
@@ -120,19 +127,25 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
   const [saved, setSaved] = useState<SavedItem<SuiteDefinition> | null>(null);
   const [usingSaved, setUsingSaved] = useState(false);
   const [manual, setManual] = useState<TestCase[]>([]);
-  const [draftConfig, setDraftConfig] = useState<PlaygroundTestConfig | null | undefined>();
-  const [editDefinition, setEditDefinition] = useState<string>();
-  const [definitionError, setDefinitionError] = useState("");
+  const [chosenMode, setChosenMode] = useState<{ intent: number; mode: "rules" | "ai" }>({ intent: 0, mode: "rules" });
+  const mode = chosenMode.intent === aiEntry ? chosenMode.mode : "ai";
+  const setMode = (mode: "rules" | "ai") => setChosenMode({ intent: aiEntry, mode });
+  const [aiOpened, setAiOpened] = useState(false);
+  const [confirmRun, setConfirmRun] = useState<{ id?: string; generate?: boolean }>();
+  const [editDefinition, setEditDefinition] = useState<"suite" | "assertions">();
+  const [filter, setFilter] = useState("all");
+  const [rulesOpen, setRulesOpen] = useState(true);
   const [runNotice, setRunNotice] = useState("");
   const [evidenceKey, setEvidenceKey] = useState<string>();
-  const [lastRun, setLastRun] = useState<SuiteResult | null>(null);
+  const [lastRun, setLastRun] = useState<(SuiteResult & { runId?: string; single?: boolean }) | null>(null);
   const [caseResults, setCaseResults] = useState<TestResult[]>([]);
+  const [caseReports, setCaseReports] = useState<Record<string, { id?: string; position?: number }>>({});
   const [pending, setPending] = useState<{ action: "generate" | "run" | "assert"; testId?: string } | null>(null);
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const [authScenarios, setAuthScenarios] = useState<{ key: string; draft: AuthTestsDraft } | null>(null);
   const [responseDrafts, setResponseDrafts] = useState<AssertionDraft[]>([]);
   const [applyToSample, setApplyToSample] = useState(false);
-  const [responseRun, setResponseRun] = useState<{ key: string; result?: TestResult; error?: string } | null>(null);
+  const [responseRun, setResponseRun] = useState<{ key: string; result?: TestResult; error?: string; runId?: string } | null>(null);
   const successStatus = successStatusDraft ?? (auth ? "" : "201");
   const authKey = auth?.type === "api-key" ? JSON.stringify([auth.type, auth.location, auth.name]) : auth?.type ?? "none";
   const authDraft = authScenarios?.key === authKey ? authScenarios.draft : emptyAuthTests;
@@ -165,7 +178,7 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
     setDrafts((values) => new Map(values).set(field, { ...draft, ...change }));
   }
 
-  async function generate() {
+  async function generate(andRun = false, confirmed = false) {
     if (inFlight.current || !environmentReady || statusesMissing) return;
     inFlight.current = true;
     setPending({ action: "generate" });
@@ -173,18 +186,29 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
     try {
       const config = { request: buildRequest(), successStatus: Number(successStatus), fields: fieldSettings, authRules,
         sampleAssertions: applyToSample ? buildResponseAssertions(responseDrafts) : undefined };
+      if (andRun && !confirmed && !["GET", "HEAD", "OPTIONS"].includes(config.request.method)) {
+        setConfirmRun({ generate: true });
+        return;
+      }
       const { tests } = await postTests<{ tests: TestPreview[] }>("generate", config, workspaceId, environment, onAccessError);
-      setGeneration({ key, config, tests });
+      const generated = { key, config, tests };
+      setGeneration(generated);
+      setRulesOpen(false);
+      setFilter("all");
       setUsingSaved(false);
-      setDraftConfig(undefined);
       setCaseResults([]);
+      setCaseReports({});
       setSelected(tests[0]?.id);
-      setInspector("details");
+      setInspector("request");
       requestAnimationFrame(() => {
         const heading = generatedHeading.current;
         if (heading?.getClientRects().length) heading.focus();
       });
       setLastRun(null);
+      if (andRun) {
+        inFlight.current = false;
+        await run(undefined, false, generated);
+      }
     } catch (error) {
       setError({ key, message: error instanceof Error ? error.message : "Could not generate tests." });
     } finally {
@@ -193,31 +217,41 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
     }
   }
 
-  async function run(testId?: string) {
-    if (!currentTests || inFlight.current || readOnly || !environmentReady) return;
+  async function run(testId?: string, confirmed = false, fresh?: NonNullable<typeof generation>) {
+    const active = fresh ?? currentTests;
+    if (!active || inFlight.current || readOnly || !environmentReady) return;
+    if (!confirmed && active.tests.some((test) => (!testId || test.id === testId) && test.origin === "ai"
+      && !["GET", "HEAD", "OPTIONS"].includes(test.request.method))) {
+      setConfirmRun({ id: testId });
+      return;
+    }
     inFlight.current = true;
     setPending({ action: "run", testId });
     setError(null);
     setRunNotice("");
-    const tracked = beginExecution(workspaceId);
+    const executionTracker = beginExecution(workspaceId);
+    const tracked = { ...executionTracker, headers: { ...executionTracker.headers, ...historyHeaders(projectId, requestId) } };
     execution.current = tracked;
     try {
-      const configured = usingSaved && saved ? { saved: { id: saved.id, revision: saved.revision, projectId } } : { config: currentTests.config };
+      const configured = !fresh && usingSaved && saved ? { saved: { id: saved.id, revision: saved.revision, projectId } } : { config: active.config };
       if (testId === undefined) {
         const suite = await postTests<SuiteResult & { runId?: string; historyError?: string }>("run", configured, workspaceId, environment, onAccessError, tracked);
         setLastRun(suite);
         setCaseResults(suite.results);
+        setCaseReports(Object.fromEntries(suite.results.map((result, index) => [result.testId, { id: suite.runId, position: index + 1 }])));
         setRunNotice(suite.historyError ?? (suite.runId ? "Run saved to history." : ""));
       } else {
         const { result, runId, historyError } = await postTests<{ result: TestResult; runId?: string; historyError?: string }>("run", { ...configured, testId }, workspaceId, environment, onAccessError, tracked);
         setRunNotice(historyError ?? (runId ? "Run saved to history." : ""));
         setCaseResults((previous) => [...previous.filter((item) => item.testId !== testId), result]);
-        setLastRun({ results: [result], summary: {
+        setCaseReports((previous) => ({ ...previous, [testId]: { id: runId } }));
+        setLastRun({ runId, single: true, results: [result], summary: {
           total: 1, passed: Number(result.status === "PASS"), failed: Number(result.status === "FAIL"),
           errors: Number(result.status === "ERROR"), durationMs: result.durationMs,
         } });
       }
       setEvidenceKey(requestKey);
+      setInspector("response");
     } catch (error) {
       setError({ key, message: tracked.signal.aborted ? "Execution cancelled." : error instanceof Error ? error.message : "Could not run the tests." });
     } finally {
@@ -232,89 +266,129 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
     inFlight.current = true;
     setPending({ action: "assert" });
     setResponseRun(null);
+    const tracked = beginExecution(workspaceId);
+    execution.current = tracked;
     try {
-      const { result } = await postTests<{ result: TestResult }>("assert", {
+      const { result, runId, historyError } = await postTests<{ result: TestResult; runId?: string; historyError?: string }>("assert", {
         request: buildRequest(), assertions: buildResponseAssertions(responseDrafts),
-      }, workspaceId, environment, onAccessError);
-      setResponseRun({ key: assertionKey, result });
+      }, workspaceId, environment, onAccessError, { ...tracked, headers: { ...tracked.headers, ...historyHeaders(projectId, requestId) } });
+      setResponseRun({ key: assertionKey, result, runId });
+      if (historyError) setRunNotice(historyError);
     } catch (problem) {
       setResponseRun({ key: assertionKey, error: problem instanceof Error ? problem.message : "Could not test the response." });
     } finally {
       inFlight.current = false;
+      execution.current = null;
       setPending(null);
     }
   }
 
   function inspectCase(testId: string) {
     setSelected(testId);
-    setInspector("details");
+    setInspector("request");
     requestAnimationFrame(() => {
       const pane = inspectorPane.current;
       if (!pane?.getClientRects().length) return;
-      const details = pane.querySelector<HTMLDetailsElement>(".dp-inspect-evidence");
-      if (details) details.open = true;
       pane.focus({ preventScroll: true });
       pane.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
   }
-  const inspected = generation?.tests.find((test) => test.id === selected) ?? generation?.tests[0];
+  const visibleCases = generation?.tests.filter((test) => filter === "all" || (resultById.get(test.id)?.status ?? "Not run") === filter);
+  const inspected = visibleCases?.find((test) => test.id === selected) ?? visibleCases?.[0];
   function openSuite(item: SavedItem<SuiteDefinition>) {
     const definition = item.definition;
     const tests = [...definition.generated, ...definition.cases.map((entry) => ({ ...entry, assertions: [...entry.assertions] }))];
     setSaved(item);
+    setRulesOpen(false);
+    setFilter("all");
     setUsingSaved(true);
     setManual(definition.cases);
-    setDraftConfig(undefined);
     setGeneration({ key, config: definition.generation, tests });
     setSelected(tests[0]?.id);
     setLastRun(null);
     setCaseResults([]);
+    setCaseReports({});
     setRunNotice("");
     setEvidenceKey(undefined);
   }
-  const configuredGeneration = draftConfig === undefined ? currentTests?.config ?? null : draftConfig;
-  return <div className="dp-tool-scroll"><div className="dp-tool-wrap">
-    <div className="dp-pane-heading dp-tool-heading"><div><h2>Automated tests</h2><p>Generate up to {MAX_PLAYGROUND_TESTS} request cases and inspect real execution results.</p></div></div>
+  const configuredGeneration = currentTests?.config ?? null;
+  const suiteEditor = editDefinition && workspaceId && projectId && <SuiteEditor name={editDefinition === "suite" ? saved?.name ?? "" : ""}
+    initial={editDefinition === "suite" ? { generation: configuredGeneration, cases: manual } : {
+      generation: null, cases: [{ id: "manual-1", name: "Response assertions", request: buildRequest(), assertions: buildResponseAssertions(responseDrafts) }],
+    }} buildRequest={buildRequest} close={() => setEditDefinition(undefined)} save={async (name, definition) => {
+      const existing = editDefinition === "suite" && saved;
+      const item = await teamRequest<SavedItem<SuiteDefinition>>("automation/suites", "POST", {
+        projectId, name, ...(existing && { id: existing.id, revision: existing.revision }),
+        definition: { ...definition, requestId: existing ? existing.definition.requestId : requestId, environmentId: environment?.environmentId },
+      }, undefined, workspaceId);
+      openSuite(item);
+      setMode("rules");
+    }} />;
+  return <div className="dp-tool-scroll dp-testing"><div className="dp-tool-wrap">
+    {suiteEditor}
+    <div hidden={!assertionsView} className="dp-test-assertions">
+      <h2 id={`${id}-assertions`} className="studio-section-title">Response Assertions</h2>
+      <p className="text-secondary">Check the current response against your expectations.</p>
+      <AssertionTable drafts={responseDrafts} onChange={setResponseDrafts} limit={MAX_PLAYGROUND_ASSERTIONS} disabled={pending !== null}
+        body={response?.body ?? (staleResponseRun ? undefined : responseRun?.result?.response?.body)} result={staleResponseRun ? undefined : responseRun?.result} error={staleResponseRun ? undefined : responseRun?.error}
+        actions={<>
+          <Button variant="primary" disabled={pending !== null || !responseDrafts.length || readOnly || !environmentReady} onClick={runResponse}>
+            <Play size={14} />{pending?.action === "assert" ? "Running assertions…" : "Run assertions"}</Button>
+          <Button disabled={pending !== null || !responseDrafts.length || readOnly || !workspaceId || !projectId} onClick={() => {
+            try { buildRequest(); buildResponseAssertions(responseDrafts); setEditDefinition("assertions"); }
+            catch (cause) { setResponseRun({ key: assertionKey, error: (cause as Error).message }); }
+          }}>Save as test suite</Button>
+        </>} />
+      <label className="flex items-center gap-2 text-secondary">
+        <input type="checkbox" className="studio-check" checked={applyToSample} disabled={pending !== null}
+          onChange={(event) => setApplyToSample(event.target.checked)} />
+        Apply to original test case (status must match expected success status)
+      </label>
+      {pending?.action === "assert" && <Button onClick={() => void execution.current?.cancel()}>Cancel assertions</Button>}
+      {staleResponseRun && <p role="status" className="text-warning">Outdated assertion results. Run the response assertions again.</p>}
+      {!staleResponseRun && responseRun?.error && <p role="alert" className="wrap-anywhere text-negative"><ExecutionBadge status="ERROR" /> {responseRun.error}</p>}
+      {responseRun?.result && <div className="space-y-2">
+        <p role="status" className="flex flex-wrap items-center gap-2"><ExecutionBadge status={responseRun.result.status} />
+          <span className="font-mono text-xs text-secondary">{responseRun.result.response && `HTTP ${responseRun.result.response.statusCode} · `}{responseRun.result.durationMs.toFixed(1)} ms</span>
+        </p>
+        {responseRun.result.status === "ERROR" && <p className="wrap-anywhere text-negative">{responseRun.result.error.messages.join(" ")}</p>}
+        <ExecutionExport workspaceId={workspaceId} projectId={projectId} id={responseRun.runId} kind="ASSERTION" description="Last response assertion execution" />
+        {responseRun.result.assertionResults.some((row) => !row.passed) && <AssertionResults results={responseRun.result.assertionResults.filter((row) => !row.passed)} />}
+        {responseRun.result.response && <ResultDetails label="Captured response"><CodeViewer json={responseRun.result.response.bodyFormat === "json"} text={responseRun.result.response.bodyFormat === "json" ? JSON.stringify(responseRun.result.response.body, null, 2) : formatBody(responseRun.result.response.body)} className="max-h-56" /><CodeViewer text={responseRun.result.response.headers.map(([name, value]) => `${name}: ${value}`).join("\n") || "No headers"} className="max-h-56" /></ResultDetails>}
+      </div>}
+
+    </div>
+    <div hidden={assertionsView} className="dp-testing-main">
+    <div className="dp-pane-heading dp-tool-heading"><div><h2>Automated tests</h2></div>
+      <AssistantAction label="Suggest assertions" prompt="Suggest native response assertions and explain the expected behavior." attachments={() => {
+        const context: import("@/ai/assistant-data").AssistantAttachment[] = saved ? [{ kind: "suite", id: saved.id, name: saved.name }] : [];
+        if (response) context.push({ kind: "response", value: response });
+        try { context.push({ kind: "draft", value: buildRequest() }); } catch { /* The optional draft is incomplete. */ }
+        return context;
+      }} /></div>
+    {workspaceId && projectId && <Tabs label="Test generation mode" group={`${id}-generation-mode`} value={mode}
+      items={[["rules", "Rule-based"], ["ai", "AI generation"]]} onChange={(value) => { setMode(value); if (value === "ai") setAiOpened(true); }} />}
+    {(aiOpened || aiEntry > 0) && workspaceId && projectId && <div hidden={mode !== "ai"}>
+      <AiTesting workspaceId={workspaceId} projectId={projectId} requestId={requestId} requestKey={requestKey} readOnly={readOnly}
+        response={response} buildRequest={buildRequest} onImported={onImported} onSuite={(item) => { openSuite(item as SavedItem<SuiteDefinition>); setMode("rules"); }} />
+    </div>}
+    <div hidden={mode !== "rules"} className="dp-ai-rules">
     {workspaceId && projectId && <AutomationLibrary label="test suite" endpoint="automation/suites" workspaceId={workspaceId} projectId={projectId}
       readOnly={readOnly} blocked={pending !== null} selected={saved} saveReason={!configuredGeneration && !manual.length ? "Generate tests or configure manual cases before saving." : undefined}
       definition={() => ({ requestId: saved?.definition.requestId ?? requestId, generation: configuredGeneration, cases: manual, environmentId: environment?.environmentId })}
       onOpen={openSuite} onSaved={(item, mode) => { if (mode === "save") openSuite(item); else setSaved(item); }}
-      onClear={() => { setSaved(null); setUsingSaved(false); setGeneration(null); setCaseResults([]); setLastRun(null); }} />}
-    {workspaceId && projectId && !readOnly && <div className="dp-pane-toolbar"><Button disabled={pending !== null} onClick={() => {
-      setDefinitionError("");
-      setEditDefinition(JSON.stringify({ generation: configuredGeneration, cases: manual }, null, 2));
-    }}>Edit suite definition</Button>
-      {usingSaved && <span>Runs use the saved suite. Generate to replace its generated cases with rules from the active request.</span>}
-      {!usingSaved && manual.length > 0 && <span>{manual.length} manual cases. Save the suite to run them.</span>}
-    </div>}
-    {editDefinition !== undefined && <Dialog title="Edit suite definition" description="Edit generation rules and manual cases. Each manual case needs a name, request and assertions. Save the suite to apply the edits." close={() => setEditDefinition(undefined)} restoreFocus>
-      <RequestJsonEditor className="min-h-48 max-h-72 overflow-auto" value={editDefinition} onChange={setEditDefinition} label="Suite definition JSON" />
-      {definitionError && <p className="text-negative" role="alert">{definitionError}</p>}
-      <div className="dp-dialog-actions">
-        <Button onClick={() => {
-          try {
-            const existing = parseJson(editDefinition) as unknown as { generation?: unknown; cases?: unknown[] };
-            if (!Array.isArray(existing.cases)) throw new Error("Use a cases array.");
-            const request = buildRequest();
-            checkedPayload(request.payload, false);
-            const entry = { name: `Manual case ${existing.cases.length + 1}`, request, assertions: [{ type: "status", expected: 200 }] };
-            setEditDefinition(JSON.stringify({ ...existing, cases: [...existing.cases, entry] }, null, 2));
-          } catch (error) { setDefinitionError(error instanceof Error ? error.message : "Could not add a manual case."); }
-        }}>Add case from request</Button>
-        <Button onClick={() => setEditDefinition(undefined)}>Cancel</Button>
-        <Button variant="primary" onClick={() => {
-          try {
-            const edit = parseJson(editDefinition) as unknown as { generation?: PlaygroundTestConfig | null; cases?: TestCase[] };
-            if (!Array.isArray(edit.cases)) throw new Error("Use a cases array.");
-            setDraftConfig(edit.generation ?? null); setManual(edit.cases); setUsingSaved(false); setGeneration(null); setCaseResults([]);
-            setLastRun(null); setEditDefinition(undefined);
-          } catch (error) { setDefinitionError(error instanceof Error ? error.message : "Invalid JSON."); }
-        }}>Apply edits</Button>
-      </div>
-    </Dialog>}
+      onClear={() => { setSaved(null); setManual([]); setUsingSaved(false); setGeneration(null); setCaseResults([]); setCaseReports({}); setLastRun(null); setRulesOpen(true); }} />}
+    <div className="dp-pane-toolbar dp-test-actions">
+      {workspaceId && projectId && !readOnly && <Button disabled={pending !== null} onClick={() => setEditDefinition("suite")}>{saved ? "Edit test suite" : "New test suite"}</Button>}
+      <Button aria-expanded={rulesOpen} onClick={() => setRulesOpen(!rulesOpen)}>Generation rules · {fieldSettings.length} fields</Button>
+      <Button variant="primary" disabled={pending !== null || statusesMissing || !environmentReady} onClick={() => generate()}><FlaskConical size={15} />{pending?.action === "generate" ? "Generating…" : "Generate Tests"}</Button>
+      <Button disabled={pending !== null || statusesMissing || !environmentReady || readOnly} onClick={() => generate(true)}>Generate &amp; Run</Button>
+      <Button disabled={!currentTests || pending !== null || readOnly || !environmentReady} onClick={() => run()}><Play size={14} />{pending?.action === "run" && !pending.testId ? "Running suite…" : "Run All Tests"}</Button>
+      {pending?.action === "run" && <Button onClick={() => void execution.current?.cancel()}>Cancel tests</Button>}
+    </div>
     <div className="dp-workgrid dp-test-grid">
       <section className="dp-workpane" aria-label="Test generation and cases">
-        <div className="dp-pane-heading"><div><h2 id={`${id}-rules`}><WandSparkles size={15} /> Generation rules</h2><p>Define inputs independently of response assertions.</p></div></div>
+        <div hidden={!rulesOpen}><div className="dp-pane-heading"><div><h2 id={`${id}-rules`}><WandSparkles size={15} /> Generation rules</h2><p>Define inputs independently of response assertions.</p></div></div>
         <div className="dp-pane-body dp-test-rules">
     {statusesMissing && <p className="mt-1 text-warning">Enter valid expected HTTP statuses (100–599) before generating tests.</p>}
 
@@ -332,7 +406,7 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
         : "Field mutations require JSON. Other formats can generate the original sample and authentication cases. For file uploads, use Send or standalone assertions."}</p>}
       {fields.length > 0 && <div className="dp-test-rule-fields">
         {fields.map(({ field, type, draft }) => <details key={field} role="group" aria-label={`Rules for ${field}`}>
-          <summary className="dp-text-button">{field || '""'} · {type} · Configure rules</summary>
+          <summary className="dp-text-button dp-disclosure"><ChevronRight size={14} />{field || '""'} · {type} · {fieldSettings.some((rule) => rule.field === field) ? "Enabled" : "Off"}</summary>
           <div className="min-w-0">
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-secondary">
               <label className="dp-check"><input type="checkbox" className="studio-check" checked={draft.required ?? false} onChange={(event) => editField(field, draft, { required: event.target.checked })} />Required</label>
@@ -356,24 +430,29 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
       </div>}
     </fieldset>
 
+    </div>
     <div className="dp-actions">
-      <Button variant="primary" disabled={pending !== null || statusesMissing || !environmentReady} onClick={generate}><FlaskConical size={15} aria-hidden="true" />{pending?.action === "generate" ? "Generating…" : "Generate Tests"}</Button>
-      <Button disabled={!currentTests || pending !== null || readOnly || !environmentReady} onClick={() => run()}><Play size={14} aria-hidden="true" />{pending?.action === "run" && pending.testId === undefined ? "Running suite…" : "Run All Tests"}</Button>
-      {pending?.action === "run" && <Button onClick={() => void execution.current?.cancel()}>Cancel tests</Button>}
       {runNotice && <span role="status">{runNotice}</span>}
       {staleEvidence && caseResults.length > 0 && <span role="status" className="text-warning">Evidence from an earlier request or environment.</span>}
       {readOnly && <span className="text-secondary">An editor role is required to run tests.</span>}
       {generation && !currentTests && <span role="status" className="text-warning">Outdated tests. Generate fresh cases to run them.</span>}
     </div>
     {error?.key === key && <p role="alert" className="rounded-md bg-negative-bg p-2 wrap-anywhere text-negative">{error.message}</p>}
-        <div className="dp-pane-toolbar dp-test-case-heading"><h3 ref={generatedHeading} tabIndex={-1}><FlaskConical size={15} /> Test cases <span className="dp-count">{generation?.tests.length ?? 0}</span></h3></div>
-    {!currentTests && !pending && !generation && error?.key !== key && <EmptyState compact title="No generated tests yet">
+        <div className="dp-pane-toolbar dp-test-case-heading"><h3 ref={generatedHeading} tabIndex={-1}><FlaskConical size={15} /> Test cases <span className="dp-count">{generation?.tests.length ?? 0}</span></h3>
+          {generation && <Dropdown label="Filter test cases" value={filter} options={["all", "PASS", "FAIL", "ERROR", "SKIPPED", "CANCELLED", "Not run"].map((value) => ({ value, label: value === "all" ? "All cases" : value }))} onChange={setFilter} />}</div>
+    {!currentTests && !pending && !generation && error?.key !== key && <EmptyState compact icon={<FlaskConical size={18} />} title="No generated tests yet">
       Generate tests to review sample requests and their expected statuses before running the suite.
     </EmptyState>}
-        {lastRun && <p className="dp-result-notice" role="status">{!currentTests || staleEvidence ? "Outdated · " : ""}Last execution · Total {lastRun.summary.total} · {lastRun.summary.passed} passed · {lastRun.summary.failed} failed · {lastRun.summary.errors} errors
-          {Boolean(lastRun.summary.cancelled) && ` · ${lastRun.summary.cancelled} cancelled`}{Boolean(lastRun.summary.skipped) && ` · ${lastRun.summary.skipped} skipped`} · {lastRun.summary.durationMs.toFixed(1)} ms</p>}
-        {generation && <div className="dp-table-wrap"><table className="dp-table"><thead><tr><th>Case</th><th>Type</th><th>Expected</th><th>Actual</th><th>Result</th><th>Actions</th></tr></thead><tbody>
-          {generation.tests.map((test) => { const result = resultById.get(test.id); const expected = test.assertions.find((assertion) => assertion.type === "status")?.expected;
+        {lastRun && <div className="dp-pane-toolbar dp-report-result-tools"><p className="dp-result-notice" role="status">{!currentTests || staleEvidence ? "Outdated · " : ""}Last execution · Total {lastRun.summary.total} · {lastRun.summary.passed} passed · {lastRun.summary.failed} failed · {lastRun.summary.errors} errors
+          {Boolean(lastRun.summary.cancelled) && ` · ${lastRun.summary.cancelled} cancelled`} · {lastRun.summary.skipped ?? 0} skipped · {lastRun.summary.durationMs.toFixed(1)} ms</p>
+          <ExecutionExport workspaceId={workspaceId} projectId={projectId} id={lastRun.runId} kind={lastRun.single ? "CASE" : "SUITE"} description="Last test execution" />
+          {(lastRun.summary.failed > 0 || lastRun.summary.errors > 0) && <AssistantAction label="Analyze failure"
+            prompt={`Explain these failed tests and suggest corrections.${staleEvidence ? " The evidence is from an earlier configuration." : ""}`}
+            attachments={() => lastRun.runId ? [{ kind: "execution", id: lastRun.runId }] : [{ kind: "failure", value: lastRun }]} />}
+        </div>}
+        {generation && !visibleCases?.length && <EmptyState compact title="No matching cases" action={<Button onClick={() => setFilter("all")}>Clear filter</Button>} />}
+        {generation && !!visibleCases?.length && <div className="dp-table-wrap"><table className="dp-table"><thead><tr><th>Case</th><th>Type</th><th>Expected</th><th>Actual</th><th>Result</th><th>Actions</th></tr></thead><tbody>
+          {visibleCases?.map((test) => { const result = resultById.get(test.id); const expected = test.assertions.find((assertion) => assertion.type === "status")?.expected;
             return <tr key={test.id} data-selected={inspected?.id === test.id}><td><button className="dp-text-button" type="button" aria-pressed={inspected?.id === test.id} onClick={() => inspectCase(test.id)}>{test.name}</button></td>
               <td>{caseType(test)}</td><td><code>{expected ?? "—"}</code></td><td><code>{result?.response?.statusCode ?? "—"}</code></td>
               <td>{result ? <><ExecutionBadge status={result.status} />{(!currentTests || staleEvidence) && <small className="block text-warning">Outdated</small>}</> : currentTests ? "Ready" : "Outdated"}</td><td><div className="dp-actions"><Button variant="quiet" onClick={() => inspectCase(test.id)}>Inspect</Button><Button variant="quiet" disabled={!currentTests || pending !== null || readOnly || !environmentReady} onClick={() => run(test.id)}>Run test</Button></div></td></tr>;
@@ -382,60 +461,44 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
         </div>
       </section>
       <section className="dp-workpane" aria-label="Test inspector" ref={inspectorPane} tabIndex={-1}>
-        <div className="dp-tab-line"><Tabs label="Test inspector" group={id} value={inspector} items={[["details", "Case details"], ["assertions", "Response assertions"]]} onChange={setInspector} /></div>
+        <div className="dp-tab-line"><Tabs label="Test inspector" group={id} value={inspector} items={[["request", "Request"], ["response", "Response"], ["assertions", "Assertions"]]} onChange={setInspector} /></div>
         <div className="dp-pane-body" role="tabpanel" id={`${id}-panel-${inspector}`} aria-labelledby={`${id}-tab-${inspector}`}>
-          <div hidden={inspector !== "details"}>{inspected ? (() => {const test = inspected; const result = resultById.get(test.id);return <>
-            <div className="dp-pane-toolbar"><h3>{test.name}</h3>{result && <ExecutionBadge status={result.status} />}</div>
+          <div>{inspected ? (() => {const test = inspected; const result = resultById.get(test.id);return <>
+            <div className="dp-pane-toolbar"><h3>{test.name}</h3>{result && <><ExecutionBadge status={result.status} />
+              {(result.status === "FAIL" || result.status === "ERROR") && <AssistantAction label="Analyze this case"
+                prompt="Explain the failed assertions in this test case and suggest a correction." attachments={() => [{ kind: "failure", value: result }]} />}
+              <ExecutionExport workspaceId={workspaceId} projectId={projectId} id={caseReports[test.id]?.id} casePosition={caseReports[test.id]?.position} kind="CASE" description={test.name} /></>}</div>
             {!currentTests && <p className="dp-help-line text-warning">Previous generation and execution evidence. Generate fresh cases before running again.</p>}
             <dl className="dp-metadata">
               <div><dt>Case type</dt><dd>{caseType(test)}</dd></div>
               <div><dt>Expected status</dt><dd><code>{test.assertions.find((assertion) => assertion.type === "status")?.expected ?? "—"}</code></dd></div>
               <div><dt>Actual status</dt><dd><code>{result?.response?.statusCode ?? (result ? "No response" : "Run the suite")}</code></dd></div>
             </dl>
-            <details key={test.id} open className="dp-inspect-evidence group mt-2 min-w-0"><summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded py-1 text-xs font-medium text-secondary"><ChevronRight aria-hidden="true" size={14} className="group-open:rotate-90" />{result?.response ? "Inspect request and response" : "Inspect request"}</summary><div className="mt-2 min-w-0">
-              {result?.status === "ERROR" && <p className="mb-2 wrap-anywhere text-negative">{result.error.messages.join(" ")}</p>}
-              {result && <p className="mb-2 font-mono text-xs text-secondary">Duration {result.durationMs.toFixed(1)} ms</p>}
-              {result && result.assertionResults.length > 0 && <div className="mb-2"><AssertionResults results={result.assertionResults} /></div>}
-              {!result && test.assertions.length > 1 && <p className="mb-2 text-secondary">{test.assertions.length - 1} additional sample response assertions.</p>}
-              <p className="mb-2 wrap-anywhere font-mono text-xs text-secondary">{test.request.method} {test.request.url}
-                {test.request.timeoutMs !== undefined && ` · Timeout ${test.request.timeoutMs} ms`}</p>
-              <div className="grid min-w-0 gap-3 lg:grid-cols-2">
-                <div className="min-w-0"><h5 className="mb-1 text-xs font-medium">Request body</h5><CodeViewer className="max-h-56" text={test.request.body === undefined ? "Empty body" : typeof test.request.body === "string" ? test.request.body : JSON.stringify(test.request.body, null, 2)} json={test.request.body !== undefined && typeof test.request.body !== "string"} /></div>
-                {result?.response && <div className="min-w-0"><h5 className="mb-1 text-xs font-medium">Captured response body</h5><CodeViewer className="max-h-56" text={result.response.bodyFormat === "json" ? JSON.stringify(result.response.body, null, 2) : formatBody(result.response.body)} json={result.response.bodyFormat === "json"} /></div>}
-              </div>
-              {test.request.headers && Object.keys(test.request.headers).length > 0 &&
-                <ResultDetails label="Request headers"><CodeViewer text={JSON.stringify(test.request.headers, null, 2)} json className="max-h-56" /></ResultDetails>}
-              {result?.response?.headers.length ? <ResultDetails label="Response headers">
-                <CodeViewer text={result.response.headers.map(([key, value]) => `${key}: ${value}`).join("\n")} className="max-h-56" />
-              </ResultDetails> : null}
-            </div></details></>;
-          })() : <EmptyState compact title="Select a test case">Generate cases to inspect requests and execution evidence.</EmptyState>}</div>
-          <div className="dp-test-assertions" hidden={inspector !== "assertions"}>
-      <h2 id={`${id}-assertions`} className="studio-section-title">Response Assertions</h2>
-      <p className="text-secondary">Check the current request against expectations you define. This run keeps the request as configured.</p>
-      <AssertionEditor drafts={responseDrafts} onChange={setResponseDrafts} limit={MAX_PLAYGROUND_ASSERTIONS} disabled={pending !== null} />
-      <label className="flex items-center gap-2 text-secondary">
-        <input type="checkbox" className="studio-check" checked={applyToSample} disabled={pending !== null}
-          onChange={(event) => setApplyToSample(event.target.checked)} />
-        Also apply to the unmodified sample in generated tests (status must match expected success status)
-      </label>
-      <Button variant="primary" disabled={pending !== null || !responseDrafts.length || readOnly || !environmentReady} onClick={runResponse}>
-        <Play size={14} aria-hidden="true" />{pending?.action === "assert" ? "Running assertions…" : "Run response assertions"}
-      </Button>
-      {staleResponseRun && <p role="status" className="text-warning">Outdated assertion results. Run the response assertions again.</p>}
-      {responseRun?.error && <p role="alert" className="wrap-anywhere text-negative"><ExecutionBadge status="ERROR" /> {responseRun.error}</p>}
-      {responseRun?.result && <div className="space-y-2">
-        <p role="status" className="flex flex-wrap items-center gap-2"><ExecutionBadge status={responseRun.result.status} />
-          <span className="font-mono text-xs text-secondary">{responseRun.result.response && `HTTP ${responseRun.result.response.statusCode} · `}{responseRun.result.durationMs.toFixed(1)} ms</span>
-        </p>
-        {responseRun.result.status === "ERROR" && <p className="wrap-anywhere text-negative">{responseRun.result.error.messages.join(" ")}</p>}
-        {responseRun.result.assertionResults.length > 0 && <AssertionResults results={responseRun.result.assertionResults} />}
-        {responseRun.result.response && <ResultDetails label="Captured response"><CodeViewer json={responseRun.result.response.bodyFormat === "json"} text={responseRun.result.response.bodyFormat === "json" ? JSON.stringify(responseRun.result.response.body, null, 2) : formatBody(responseRun.result.response.body)} className="max-h-56" /><CodeViewer text={responseRun.result.response.headers.map(([name, value]) => `${name}: ${value}`).join("\n") || "No headers"} className="max-h-56" /></ResultDetails>}
-      </div>}
+            {result?.status === "ERROR" && <p className="text-negative wrap-anywhere" role="alert">Execution error · {result.error.messages.join(" ")}</p>}
+            {result && <p className="font-mono text-xs text-secondary">Duration {result.durationMs.toFixed(1)} ms</p>}
+            {inspector === "request" && <>
+              <p className="wrap-anywhere font-mono text-xs">{test.request.method} {test.request.url}</p>
+              <CodeViewer className="max-h-56" text={test.request.payload ? JSON.stringify(test.request.payload, null, 2) : formatBody(test.request.body)} json={!!test.request.payload || typeof test.request.body === "object"} />
+              {test.request.headers && <ResultDetails label="Request headers"><CodeViewer text={JSON.stringify(test.request.headers, null, 2)} json className="max-h-56" /></ResultDetails>}
+            </>}
+            {inspector === "response" && (result?.response ? <>
+              <CodeViewer className="max-h-56" text={formatBody(result.response.body)} json={result.response.bodyFormat === "json"} />
+              <ResultDetails label="Response headers"><CodeViewer text={result.response.headers.map(([key, value]) => key + ": " + value).join("\n")} className="max-h-56" /></ResultDetails>
+            </> : <p>{result ? "No HTTP response was captured." : "Run this case to capture a response."}</p>)}
+            {inspector === "assertions" && (result?.assertionResults.length ? <AssertionResults results={result.assertionResults} /> :
+              <ul>{test.assertions.map((rule, index) => <li key={index}>{rule.type} · {rule.type === "status" ? rule.expected : "Not run"}</li>)}</ul>)}
+            </>;
+          })() : <EmptyState compact icon={<FlaskConical size={18} />} title="Select a test case">Generate cases to inspect requests and execution evidence.</EmptyState>}</div>
 
-          </div>
         </div>
       </section>
+    </div>
+    </div>
+    {confirmRun && <Dialog title="Confirm requests that can change data" close={() => setConfirmRun(undefined)} restoreFocus
+      description="These tests may change data. Confirm the target API and environment before running.">
+      <div className="dp-dialog-actions"><Button onClick={() => setConfirmRun(undefined)}>Cancel</Button>
+        <Button variant="primary" onClick={() => { setConfirmRun(undefined); if (confirmRun.generate) void generate(true, true); else void run(confirmRun.id, true); }}>Run approved tests</Button></div>
+    </Dialog>}
     </div>
   </div></div>;
 }

@@ -10,7 +10,7 @@ export function jsonResponse(value: unknown, status = 200, headers?: Record<stri
   return Response.json(value, { status, headers: { ...headers, "Cache-Control": "no-store" } });
 }
 
-export async function readJson(request: Request, maxBytes?: number): Promise<Validation<unknown>> {
+export async function readJson(request: Request | Response, maxBytes?: number): Promise<Validation<unknown>> {
   const contentType = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
   if (contentType !== "application/json") return invalid("Send the request configuration as application/json.", 415);
 

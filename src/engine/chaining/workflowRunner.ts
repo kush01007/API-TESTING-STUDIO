@@ -3,7 +3,7 @@
  */
 
 import { evaluateAssertions } from "../assertions/assertionEngine";
-import { executeRequest } from "../executor/requestExecutor";
+import { executeRequest, TransportError } from "../executor/requestExecutor";
 import type { HttpRequest, JsonValue } from "../types/request.types";
 import { MAX_WORKFLOW_STEPS, MAX_WORKFLOW_TIMEOUT_MS, type WorkflowConfig, type WorkflowResult, type WorkflowStepResult } from "../types/workflow.types";
 import { extractVariable } from "./variableExtractor";
@@ -11,7 +11,8 @@ import { resolveRequest, variableNames, type VariableBindings } from "./variable
 
 type RequestCheck = (request: HttpRequest) => { ok: true; value: HttpRequest } | { ok: false; message: string };
 
-export async function runWorkflow(config: WorkflowConfig, checkRequest?: RequestCheck, environment?: VariableBindings, signal?: AbortSignal): Promise<WorkflowResult> {
+export async function runWorkflow(config: WorkflowConfig, checkRequest?: RequestCheck, environment?: VariableBindings, signal?: AbortSignal,
+  executionOptions?: Parameters<typeof executeRequest>[2]): Promise<WorkflowResult> {
   const { steps, timeoutMs } = config;
   if (steps.length < 1 || steps.length > MAX_WORKFLOW_STEPS) throw new Error("A chain must contain 1 to 10 steps.");
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_WORKFLOW_TIMEOUT_MS) throw new Error("Invalid chain timeout.");
@@ -54,7 +55,7 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
 
       const requestedTimeout = request.timeoutMs ?? 10_000;
       if (!Number.isInteger(requestedTimeout) || requestedTimeout < 1) throw new Error("Invalid step timeout.");
-      const execution = await executeRequest({ ...request, timeoutMs: Math.min(requestedTimeout, timeLeft) }, signal);
+      const execution = await executeRequest({ ...request, timeoutMs: Math.min(requestedTimeout, timeLeft) }, signal, executionOptions);
       if (execution.kind === "cancelled") {
         result.status = status = "CANCELLED";
         result.message = execution.message;
@@ -108,7 +109,8 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
     }
   }
 
-  if (signal?.aborted) status = "CANCELLED";
+  if (signal?.aborted) status = signal.reason instanceof TransportError ||
+    (signal.reason instanceof DOMException && signal.reason.name === "TimeoutError") ? "ERROR" : "CANCELLED";
   return { status, durationMs: performance.now() - started, steps: results, summary: {
     total: results.length, passed: results.filter((step) => step.status === "PASS").length,
     failed: results.filter((step) => step.status === "FAIL").length, errors: results.filter((step) => step.status === "ERROR").length,

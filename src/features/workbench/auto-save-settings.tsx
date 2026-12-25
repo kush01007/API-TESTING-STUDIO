@@ -36,7 +36,6 @@ export function AutoSaveSettings({ preference, change }: { preference: AutoSaveP
       <label className="dp-field max-w-48">Auto Save delay (ms)
         <input className="studio-control" type="number" name="delay" min={0} max={maxAutoSaveDelay} step={1}
           value={delayInput ?? preference.delay} aria-invalid={Boolean(error)} aria-describedby={error ? "auto-save-delay-error" : undefined}
-          onWheel={(event) => { if (document.activeElement === event.currentTarget) event.currentTarget.blur(); }}
           onChange={(event) => { setDelayInput(event.target.value); setError(""); setSaved(false); }} />
       </label>
       {error && <p id="auto-save-delay-error" className="dp-field-error" role="alert">{error}</p>}

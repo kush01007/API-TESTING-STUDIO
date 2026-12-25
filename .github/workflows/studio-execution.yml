@@ -1,0 +1,75 @@
+# Purpose: Runs a saved Studio definition from a trusted caller and retains its reports.
+name: Studio execution
+on:
+  workflow_call:
+    inputs:
+      kind: {type: string, required: true}
+      definition: {type: string, required: true}
+      project: {type: string, required: true}
+      environment: {type: string, default: ""}
+      case: {type: string, default: ""}
+      timeout: {type: number, default: 600}
+      allow-failure: {type: boolean, default: false}
+      server: {type: string, required: true}
+      cli-tarball: {type: string, default: ""}
+      cli-sha256: {type: string, default: ""}
+    secrets:
+      studio-token: {required: true}
+permissions: {}
+jobs:
+  execution:
+    if: >-
+      github.event_name != 'pull_request_target' &&
+      (github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) &&
+      github.actor != 'dependabot[bot]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install Studio CLI
+        shell: bash
+        env:
+          STUDIO_CLI_TARBALL: ${{ inputs.cli-tarball }}
+          STUDIO_CLI_SHA256: ${{ inputs.cli-sha256 }}
+        run: |
+          if [[ -z "$STUDIO_CLI_TARBALL" && -z "$STUDIO_CLI_SHA256" ]]; then
+            npm install --global --ignore-scripts api-testing-studio-cli@0.1.0
+          else
+            [[ "$STUDIO_CLI_TARBALL" == https://* && "$STUDIO_CLI_SHA256" =~ ^[a-f0-9]{64}$ ]]
+            archive="$RUNNER_TEMP/studio-cli.tgz"
+            curl --proto '=https' --fail --silent --show-error --max-time 60 --output "$archive" -- "$STUDIO_CLI_TARBALL"
+            printf '%s  %s\n' "$STUDIO_CLI_SHA256" "$archive" | sha256sum --check --status
+            npm install --global --ignore-scripts "$archive"
+          fi
+      - name: Run Studio
+        shell: bash
+        continue-on-error: ${{ inputs.allow-failure }}
+        env:
+          STUDIO_TOKEN: ${{ secrets.studio-token }}
+          STUDIO_SERVER: ${{ inputs.server }}
+          STUDIO_PROJECT: ${{ inputs.project }}
+          STUDIO_ENVIRONMENT: ${{ inputs.environment }}
+          STUDIO_KIND: ${{ inputs.kind }}
+          STUDIO_DEFINITION: ${{ inputs.definition }}
+          STUDIO_CASE: ${{ inputs.case }}
+          STUDIO_TIMEOUT: ${{ inputs.timeout }}
+        run: |
+          cd "$RUNNER_TEMP"
+          args=(run "$STUDIO_KIND" --id "$STUDIO_DEFINITION" --json-out studio.json --junit-out studio.xml)
+          if [[ -n "$STUDIO_CASE" ]]; then args+=(--case "$STUDIO_CASE"); fi
+          if [[ -z "$STUDIO_ENVIRONMENT" ]]; then unset STUDIO_ENVIRONMENT; fi
+          studio "${args[@]}"
+      - name: Upload Studio reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: studio-execution
+          path: |
+            ${{ runner.temp }}/studio.json
+            ${{ runner.temp }}/studio.xml
+          if-no-files-found: ignore

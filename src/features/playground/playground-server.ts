@@ -1,5 +1,5 @@
 /**
- * Purpose: Applies the same development and sandbox request checks to all playground routes.
+ * Purpose: Authenticates playground operations and validates resolved HTTP request input.
  */
 
 import { currentUser } from "@/lib/auth";
@@ -16,15 +16,10 @@ import { resolveRequest, type VariableBindings } from "@/engine/chaining/variabl
 import type { HttpRequest, JsonValue, RequestAuth } from "@/engine/types/request.types";
 import { bodyContentType, checkedCookies, checkedPayload, MAX_TEXT_BYTES } from "@/engine/executor/requestPayload";
 import { validateXmlDocument } from "@/engine/executor/xmlShape";
-import { DEFAULT_TIMEOUT_MS, HTTP_METHODS, MAX_TIMEOUT_MS, SANDBOX_ORIGIN } from "./playground-config";
-
-const restrictedHeaders = new Set([
-  "connection", "content-length", "expect", "host", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade",
-]);
-
-function isRestrictedHeader(name: string) {
-  return restrictedHeaders.has(name) || name.startsWith("proxy-");
-}
+import { externalConfiguration, developmentSandbox, destinationPermitted } from "@/lib/security/outbound-config";
+import { canonicalTarget, assertPublicHost, targetHostname } from "@/lib/security/outbound-destination";
+import { managedOutboundHeader } from "@/lib/security/outbound-transport";
+import { DEFAULT_TIMEOUT_MS, HTTP_METHODS, MAX_REQUEST_REDIRECTS, MAX_TIMEOUT_MS, SANDBOX_ORIGIN } from "./playground-config";
 
 function validCredential(value: unknown): value is string {
   return typeof value === "string" && value.length <= 2048 && value.trim().length > 0 &&
@@ -49,7 +44,7 @@ export function validatePlaygroundAuth(input: unknown): Validation<RequestAuth> 
       }
       if (location === "query") return { ok: true, value: { type: "api-key", location, name, value } };
       const lower = name.toLowerCase();
-      if (isRestrictedHeader(lower)) return invalid("Choose an API key header that is not managed by the playground.");
+      if (managedOutboundHeader(lower)) return invalid("Choose an API key header that is not managed by Studio.");
       try {
         new Headers().set(name, value);
       } catch {
@@ -71,28 +66,31 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 
 async function readPlaygroundInput(request: Request, maxBytes: number | undefined, executes: boolean, useEnvironment: boolean): Promise<Validation<{
   data: unknown; bindings?: VariableBindings; secretValues: JsonValue[]; workspaceId?: string; userId: string;
+  executionSessionId?: string; resolvedEnvironmentRevision?: string;
 }>> {
-  if (process.env.NODE_ENV !== "development") return invalid("The playground is available only in development.", 404);
+  const config = useEnvironment ? externalConfiguration() : undefined;
+  if (process.env.NODE_ENV !== "development" && !config) return invalid("API execution is unavailable on this server.", 404);
   if (!isStudioRequest(request)) return invalid("A same-origin request is required.", 403);
   try {
-    const user = await currentUser();
+    const user = await currentUser(config?.control === "postgres");
     if (!user) return invalid("Sign in to continue.", 401);
     if (!user.emailVerified) return invalid("Verify your email before using the playground.", 403);
     const selectedWorkspace = request.headers.get(workspaceHeader);
     const workspaceId = selectedWorkspace === null ? undefined : idOf(selectedWorkspace);
+    const actor = { workspaceId, userId: user.id, executionSessionId: user.executionSessionId };
     // The unscoped sandbox accepts independent drafts. A selected workspace must authorize each run anew.
     if (workspaceId !== undefined) await workspaceAccess(workspaceDb(), workspaceId, user.id, executes ? "edit" : "view");
     const input = await readJson(request, maxBytes);
     if (!input.ok) return input;
     const environmentId = useEnvironment ? request.headers.get(environmentHeader) : null;
-    if (environmentId === null) return { ok: true, value: { data: input.value, secretValues: [], workspaceId, userId: user.id } };
+    if (environmentId === null) return { ok: true, value: { ...actor, data: input.value, secretValues: [] } };
     if (!workspaceId) return invalid("Choose a workspace and project before using an environment.");
     // Recheck membership after reading the body and before loading any stored variables.
     const environment = await environmentBindings(workspaceDb(), workspaceId, {
       environmentId: idOf(environmentId), projectId: idOf(request.headers.get(projectHeader)),
       revision: request.headers.get(environmentRevisionHeader) ?? undefined,
     }, executes ? "execute" : "preview", user.id);
-    return { ok: true, value: { data: input.value, ...environment, workspaceId, userId: user.id } };
+    return { ok: true, value: { ...actor, data: input.value, ...environment } };
   } catch (error) {
     if (error instanceof WorkspaceInputError) return invalid(error.message);
     if (error instanceof EnvironmentSecretError) return invalid(error.message, 503);
@@ -131,7 +129,7 @@ export function resolvePlaygroundRequest(config: unknown, bindings?: VariableBin
   if (!isObject(config) || typeof config.url !== "string" || typeof config.method !== "string") return validatePlaygroundRequest(config);
   try {
     if (!JSON.stringify(config).includes("{{")) return validatePlaygroundRequest(config);
-    const { url, method, auth, body, headers, timeoutMs } = config;
+    const { url, method, auth, body, headers, timeoutMs, maxRedirects } = config;
     const credentials = requestAuthTemplate(auth);
     if (credentials === false) return invalid("Choose a supported authentication scheme.");
     if (headers !== undefined && (!isObject(headers) || Object.values(headers).some((value) => typeof value !== "string"))) {
@@ -139,6 +137,7 @@ export function resolvePlaygroundRequest(config: unknown, bindings?: VariableBin
     }
     if (body !== undefined && !hasFiniteNumbers(body)) return invalid("The JSON body must contain only finite numbers.");
     const template = { url: url as string, method: method as string, body, timeoutMs: timeoutMs as number | undefined,
+      maxRedirects: maxRedirects as number | undefined,
       auth: credentials, headers: headers as HttpRequest["headers"],
       payload: checkedPayload(config.payload), cookies: checkedCookies(config.cookies, false) };
     return validatePlaygroundRequest(resolveRequest(template, bindings?.values ?? new Map(), bindings));
@@ -164,7 +163,7 @@ function hasFiniteNumbers(value: unknown): value is JsonValue {
 export function validatePlaygroundRequest(config: unknown): Validation<HttpRequest> {
   if (!isObject(config)) return invalid("The request configuration must be a JSON object.");
 
-  const { method, url, headers, body, auth, timeoutMs = DEFAULT_TIMEOUT_MS } = config;
+  const { method, url, headers, body, auth, timeoutMs = DEFAULT_TIMEOUT_MS, maxRedirects } = config;
   if (typeof method !== "string" || !HTTP_METHODS.some((allowed) => method === allowed)) {
     return invalid("Choose a supported HTTP method.");
   }
@@ -172,16 +171,24 @@ export function validatePlaygroundRequest(config: unknown): Validation<HttpReque
   let target: URL;
   try {
     if (typeof url !== "string") return invalid("Enter an absolute API URL.");
-    target = new URL(url);
+    target = canonicalTarget(url);
   } catch {
-    return invalid("Enter a valid absolute API URL.");
+    return invalid("Enter a valid absolute API URL using HTTP or HTTPS without embedded credentials.");
   }
-  if (target.protocol !== "http:" || target.origin !== SANDBOX_ORIGIN || target.username || target.password) {
-    return invalid(`Requests must target ${SANDBOX_ORIGIN} without credentials in the URL.`);
+  if (!developmentSandbox(target)) {
+    const external = externalConfiguration();
+    if (!external) return invalid(process.env.NODE_ENV === "development" ?
+      `External API execution is unavailable. Requests must target the local sandbox at ${SANDBOX_ORIGIN}.` : "External API execution is unavailable on this server.");
+    try { assertPublicHost(targetHostname(target)); }
+    catch { return invalid("This destination is blocked. Use an approved public API origin."); }
+    if (!destinationPermitted(external, target)) return invalid("This API origin or port is outside the server's external execution policy.");
   }
 
   if (typeof timeoutMs !== "number" || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
     return invalid(`Timeout must be a whole number from 1 to ${MAX_TIMEOUT_MS} ms.`);
+  }
+  if (maxRedirects !== undefined && (typeof maxRedirects !== "number" || !Number.isInteger(maxRedirects) || maxRedirects < 0 || maxRedirects > MAX_REQUEST_REDIRECTS)) {
+    return invalid(`Use between 0 and ${MAX_REQUEST_REDIRECTS} redirects.`);
   }
   if (body !== undefined && (method === "GET" || method === "HEAD")) return invalid(`${method} requests cannot have a body.`);
   if (body !== undefined && !hasFiniteNumbers(body)) return invalid("The JSON body must contain only finite numbers.");
@@ -191,7 +198,7 @@ export function validatePlaygroundRequest(config: unknown): Validation<HttpReque
     if (!isObject(headers)) return invalid("Headers must be a JSON object with string values.");
     for (const [name, value] of Object.entries(headers)) {
       const lowerName = name.toLowerCase();
-      if (isRestrictedHeader(lowerName)) {
+      if (managedOutboundHeader(lowerName)) {
         return invalid("Connection and request framing headers are managed by the playground.");
       }
       if (typeof value !== "string") return invalid("Header values must be strings.");
@@ -226,6 +233,7 @@ export function validatePlaygroundRequest(config: unknown): Validation<HttpReque
       return invalid("Configure cookies in either the Cookies editor or the Cookie header.");
     }
     const result = { url: target.href, method, headers: Object.fromEntries(outgoingHeaders), body, timeoutMs, auth: checkedAuth,
+      ...(maxRedirects !== undefined && { maxRedirects }),
       ...(payload && { payload }), ...(cookies && { cookies }) };
     bodyContentType(result, new Headers(outgoingHeaders));
     return { ok: true, value: result };

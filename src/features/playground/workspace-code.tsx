@@ -9,6 +9,7 @@ import { tags } from "@lezer/highlight";
 import { Check, Copy, ListTree } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "./workspace-controls";
+import { parseJson } from "./request-draft-values";
 import { createClipboardFeedback, type ClipboardFeedback } from "./clipboard-feedback";
 import styles from "./workspace-code.module.css";
 
@@ -55,12 +56,7 @@ export function CopyButton({ text, label = "Copy", disabled }: { text: string; l
   </span>;
 }
 
-export function parseJson(text: string): unknown {
-  return JSON.parse(text, (_key, value: unknown) => {
-    if (typeof value === "number" && !Number.isFinite(value)) throw new Error("JSON numbers must be finite.");
-    return value;
-  });
-}
+export { parseJson } from "./request-draft-values";
 
 /** Optional per-open-tab memory. Never serialize this reference to storage or an API. */
 export type JsonEditorSessionRef = { current: { doc: string; state: ReturnType<EditorState["toJSON"]>; top: number; left: number } | null };

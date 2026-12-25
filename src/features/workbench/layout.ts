@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import type { AutoSavePreference } from "./auto-save";
 
 type LayoutPreferences = {
+  assistantWidth: number;
+  projectView: "list" | "grid";
   explorerWidth: number;
   split: number;
   explorer: "auto" | "closed";
@@ -23,14 +25,15 @@ export function useLayoutPreference<K extends keyof LayoutPreferences>(
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       try {
-        const raw = localStorage.getItem(storageKey);
+        const legacyKey = key === "collapsedFolders" ? undefined : `studio.workbench.layout.${key}`;
+        const raw = localStorage.getItem(storageKey) ?? (legacyKey ? localStorage.getItem(legacyKey) : null);
         const stored: unknown = raw === null ? undefined : JSON.parse(raw);
         if (validate.current(stored)) setPreference({ key: storageKey, value: stored as LayoutPreferences[K] });
       } catch { /* Storage may be unavailable in this browser. */ }
     });
     pendingRead.current = frame;
     return () => cancelAnimationFrame(frame);
-  }, [storageKey]);
+  }, [storageKey, key]);
   return [value, (next: LayoutPreferences[K]) => {
     if (pendingRead.current !== undefined) cancelAnimationFrame(pendingRead.current);
     setPreference({ key: storageKey, value: next });

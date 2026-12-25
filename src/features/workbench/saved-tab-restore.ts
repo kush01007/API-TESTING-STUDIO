@@ -1,8 +1,8 @@
 /** Purpose: Restores account-scoped saved request tabs without dropping retryable references. */
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { WorkspaceRequestError } from "@/features/workspace/team-client";
-import { locateWorkspaceRequest } from "@/features/workspace/workspace-request-client";
+import { teamRequest, WorkspaceRequestError } from "@/features/workspace/team-client";
+import type { SavedRequest } from "@/features/workspace/workspace-data";
 import { savedTabReferences, tabFromSaved, type RequestTab } from "./request-tabs";
 
 type References = NonNullable<ReturnType<typeof savedTabReferences>>;
@@ -42,7 +42,7 @@ export function useSavedTabRestore({ accountId, workspaceId, projectId, catalogP
   useEffect(() => {
     if (!key || !workspaceId || !projectId || catalogPending) return;
     const previous = completed.current.get(key);
-    if (previous && !previous.retryable.length) return;
+    if (previous && !previous.retryable.length) { setResult({ key, state: previous }); return; }
     const controller = new AbortController();
     const references = previous?.order ?? readReferences(key, workspaceId === accountId
       ? `studio.workbench:${workspaceId}:${projectId}.openTabs` : undefined) ?? { ids: [] };
@@ -54,16 +54,18 @@ export function useSavedTabRestore({ accountId, workspaceId, projectId, catalogP
     void (async () => {
       const retryable: string[] = [];
       const tabs: RequestTab[] = [];
-      for (const id of ids) {
+      if (ids.length) {
         try {
-          const request = await locateWorkspaceRequest(workspaceId, projectId, id, controller.signal);
+          const query = new URLSearchParams({ projectId, lookup: "tabs" });
+          for (const id of ids) query.append("requestId", id);
+          const { requests } = await teamRequest<{ requests: SavedRequest[] }>("requests?" + query, "GET", undefined, controller.signal, workspaceId);
           if (controller.signal.aborted) return;
-          tabs.push(tabFromSaved(projectId, request));
+          tabs.push(...requests.map((request) => tabFromSaved(projectId, request)));
         } catch (error) {
           if (controller.signal.aborted) return;
           const terminal = error instanceof WorkspaceRequestError &&
             (error.code === "request-missing" || error.code === "request-inaccessible" || error.status === 403);
-          if (!terminal) retryable.push(id);
+          if (!terminal) retryable.push(...ids);
         }
       }
       if (controller.signal.aborted) return;
@@ -87,6 +89,7 @@ export function useSavedTabRestore({ accountId, workspaceId, projectId, catalogP
   }, [key, openState, result]);
 
   return {
+    loading: !!key && result?.key !== key,
     retryable: result?.key === key ? result?.state.retryable.filter((id) => !open.ids.includes(id)).length ?? 0 : 0,
     retry: () => setRetryVersion((version) => version + 1),
     closeDuringRestore(ids: string[]) {

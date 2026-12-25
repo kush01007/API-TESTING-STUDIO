@@ -3,7 +3,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import type { JsonValue } from "@/engine/types/request.types";
-import { publicEnvironmentBindings, type EnvironmentDetails, type EnvironmentScope, type VariableInput } from "@/features/workspace/environment-data";
+import { publicEnvironmentBindings, validateEnvironmentVariables, type EnvironmentDetails, type EnvironmentScope, type VariableInput } from "@/features/workspace/environment-data";
 import { WorkspaceInputError } from "@/features/workspace/workspace-data";
 import { decryptEnvironmentSecret, encryptEnvironmentSecret, type EncryptedSecret } from "@/lib/security/environment-secrets";
 import { jsonResponse } from "@/lib/http";
@@ -84,6 +84,29 @@ export async function readEnvironment(tx: WorkspaceTransaction, access: Workspac
   return publicEnvironment(await findEnvironment(tx, access.id, projectId, id));
 }
 
+export async function mergeEnvironmentVariables(tx: WorkspaceTransaction, access: WorkspaceAccess, projectId: string,
+  id: string, incoming: VariableInput[], replace: boolean, revision: unknown) {
+  const existing = await findEnvironment(tx, access.id, projectId, id);
+  requireEnvironmentRevision(existing.updatedAt, revision);
+  const previous = rowsOf(existing.variables);
+  const byName = new Map(incoming.map((entry) => [entry.name, entry]));
+  const next: VariableInput[] = previous.map((entry) => {
+    const replacement = byName.get(entry.name);
+    byName.delete(entry.name);
+    if (replacement && replace) {
+      // A blank incoming secret must not silently recover the old encrypted value.
+      return replacement.type === "secret" && replacement.value === undefined ? replacement : { ...replacement, id: entry.id };
+    }
+    return entry.type === "secret" ? { id: entry.id, name: entry.name, type: entry.type, enabled: entry.enabled } : entry;
+  });
+  const imported = replace ? incoming.length : byName.size;
+  if (imported) {
+    await updateEnvironment(tx, access, projectId, id, existing.name,
+      validateEnvironmentVariables([...next, ...byName.values()]), revision);
+  }
+  return { id, name: existing.name, imported, skipped: incoming.length - imported };
+}
+
 export async function createEnvironment(tx: WorkspaceTransaction, access: WorkspaceAccess, projectId: string, name: string, variables: VariableInput[], sourceId?: string) {
   await projectExists(tx, access.id, projectId);
   const id = randomUUID();
@@ -131,6 +154,11 @@ function requireEnvironmentRevision(updatedAt: Date, revision: unknown) {
 
 export async function environmentBindings(tx: WorkspaceTransaction, workspaceId: string, scope: EnvironmentScope, mode: "execute" | "preview", userId: string) {
   await workspaceAccess(tx, workspaceId, userId, mode === "execute" ? "edit" : "view");
+  return scopedEnvironmentBindings(tx, workspaceId, scope, mode);
+}
+
+/** The caller must first verify access to this scoped environment. */
+export async function scopedEnvironmentBindings(tx: WorkspaceTransaction, workspaceId: string, scope: EnvironmentScope, mode: "execute" | "preview") {
   const row = await findEnvironment(tx, workspaceId, scope.projectId, scope.environmentId);
   if (scope.revision !== undefined) requireEnvironmentRevision(row.updatedAt, scope.revision);
   const metadata = publicEnvironment(row);
@@ -146,5 +174,6 @@ export async function environmentBindings(tx: WorkspaceTransaction, workspaceId:
       secretValues.push(secret);
     }
   }
-  return { bindings: { ...bindings, values, privateValues: new Set(secretValues.filter((value): value is string => typeof value === "string")) }, secretValues };
+  return { bindings: { ...bindings, values, privateValues: new Set(secretValues.filter((value): value is string => typeof value === "string")) },
+    secretValues, resolvedEnvironmentRevision: row.updatedAt.toISOString() };
 }

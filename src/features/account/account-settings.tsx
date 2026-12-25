@@ -170,7 +170,15 @@ export function AccountSettings({ account, googleEnabled, notice, embedded = fal
             </fieldset>
           </form>
           <AccountFeedback {...password} />
-        </div> : <p className="text-secondary">Your account uses Google sign-in. Manage your password in your Google account.</p>}
+        </div> : <div className="space-y-3">
+          <h3 className="font-semibold">Set a Studio password</h3>
+          <p className="text-secondary">Open the link from your verified email while signed in with Google. Setting a password signs out all sessions.</p>
+          <Button disabled={!account.emailVerified || password.pending} onClick={() => password.run(async () => {
+            await performAccountAction("password-setup");
+            return "Check your inbox for a link valid for 15 minutes.";
+          })}>Send password setup link</Button>
+          <AccountFeedback {...password} />
+        </div>}
       </section>
 
       <section id="settings-sessions" hidden={activeSection !== "sessions"} className={sectionStyle} aria-labelledby="sessions-heading">

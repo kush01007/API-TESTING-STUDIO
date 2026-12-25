@@ -21,7 +21,8 @@ export type WorkspaceLibraryActions = {
 type Resource = "projects" | "collections" | "requests";
 type Scope = { projectId?: string; collectionId?: string | null; requestId?: string };
 export type WorkspaceDialogConfig = { title: string; action: string; name?: string; description?: string; warning?: string; danger?: boolean;
-  chooseCollection?: boolean; run: (name: string, description: string, collectionId: string | null) => Promise<void> };
+  chooseCollection?: boolean; createWorkspace?: boolean; destinations?: { id: string; name: string }[];
+  run: (name: string, description: string, collectionId: string | null, options?: { type: "PRIVATE" | "TEAM"; email: string; destination: string }) => Promise<void> };
 type IdResponse = { id: string };
 function collectionChoices(items: CollectionSummary[]): { id: string; name: string }[] {
   return items.flatMap(({ id, name, children }) => [{ id, name }, ...collectionChoices(children)]);
@@ -35,6 +36,9 @@ export function WorkspaceDialog({ dialog, collections, initialCollection, onClos
   const titleId = useId();
   const [name, setName] = useState(dialog.name ?? "");
   const [description, setDescription] = useState(dialog.description ?? "");
+  const [type, setType] = useState<"PRIVATE" | "TEAM">("PRIVATE");
+  const [email, setEmail] = useState("");
+  const [destination, setDestination] = useState(dialog.destinations?.[0]?.id ?? "");
   const [collectionId, setCollection] = useState<string | null>(initialCollection);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -50,7 +54,7 @@ export function WorkspaceDialog({ dialog, collections, initialCollection, onClos
     setError("");
     setPending(true);
     try {
-      await dialog.run(name, description, collectionId);
+      await dialog.run(name, description, collectionId, { type, email: type === "TEAM" ? email.trim() : "", destination });
       onClose();
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not complete the workspace change.");
@@ -58,6 +62,10 @@ export function WorkspaceDialog({ dialog, collections, initialCollection, onClos
   }
   if (workbench) {
     const fields = <>
+        {dialog.destinations && <label className="dp-field">Destination workspace
+          <select className="studio-control" value={destination} disabled={pending} onChange={(event) => setDestination(event.target.value)}>
+            {dialog.destinations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select></label>}
         {dialog.name !== undefined && <div className="dp-field">
           <label htmlFor={`${titleId}-name`}>Name</label>
           <input id={`${titleId}-name`} className="studio-control" data-initial-focus value={name} required maxLength={100}
@@ -68,6 +76,13 @@ export function WorkspaceDialog({ dialog, collections, initialCollection, onClos
           <textarea id={`${titleId}-description`} className="studio-control" rows={3} maxLength={500}
             value={description} disabled={pending} onChange={(event) => setDescription(event.target.value)} />
         </div>}
+        {dialog.createWorkspace && <fieldset className="dp-settings-form" disabled={pending}>
+          <legend>Visibility</legend>
+          <label className="dp-check"><input type="radio" checked={type === "PRIVATE"} onChange={() => setType("PRIVATE")} />Private · Only you can access this workspace.</label>
+          <label className="dp-check"><input type="radio" checked={type === "TEAM"} onChange={() => setType("TEAM")} />Team · Invite editors and viewers to collaborate.</label>
+          {type === "TEAM" && <label className="dp-field">Invite a viewer (optional)
+            <input type="email" className="studio-control" maxLength={320} value={email} onChange={(event) => setEmail(event.target.value)} /></label>}
+        </fieldset>}
         {dialog.chooseCollection && <div className="dp-field">{collectionLabel}
           <Dropdown label={collectionLabel} value={collectionId ?? ""} disabled={pending}
             options={[{ value: "", label: "Project root" }, ...collections.map(({ id, name }) => ({ value: id, label: name }))]}

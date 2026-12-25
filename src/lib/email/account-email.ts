@@ -1,8 +1,10 @@
 /** Purpose: Builds branded, escaped HTML and plain-text authentication emails. */
 
-type EmailKind = "verify" | "reset";
+type EmailKind = "verify" | "reset" | "setup";
 
 const copy = {
+  setup: { title: "Set your Studio password", intro: "Sign in with Google on this account before opening the link to add a password.",
+    action: "Set password", expires: "This link expires in 15 minutes." },
   verify: { title: "Verify your email", intro: "Confirm this address to open your API Testing Studio workspace. You can open the link in any browser that can reach the studio.",
     action: "Verify email", expires: "This link expires in 24 hours." },
   reset: { title: "Reset your password", intro: "You requested a new password for your API Testing Studio account.",

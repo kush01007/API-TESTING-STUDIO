@@ -23,17 +23,27 @@ export function listProjects(tx: WorkspaceTransaction, workspaceId: string) {
         requests: { orderBy: [...byName], select: { id: true, name: true, method: true } },
       } },
     },
-  }).then((projects) => projects.map((project) => {
-    const folders: CollectionSummary[] = project.collections.map((folder) => ({ ...folder, children: [], requests: folder.requests.map((request) => ({
-      ...request, incomplete: request.method === null,
-    })) }));
-    const byId = new Map(folders.map((folder) => [folder.id, folder]));
-    const roots = folders.filter((folder) => !folder.parentCollectionId);
-    for (const folder of folders) {
-      if (folder.parentCollectionId) byId.get(folder.parentCollectionId)?.children.push(folder);
-    }
-    return { ...project, requests: project.requests.map((request) => ({ ...request, incomplete: request.method === null })), collections: roots };
-  }));
+  }).then(async (projects) => {
+    if (!projects.length) return [];
+    // Existing resources retain their alphabetical layout. Import activity
+    // supplies an explicit sibling order for the newly imported resources.
+    const order = new Map((await tx.workspaceActivity.findMany({
+      where: { workspaceId, action: "imported", resourceType: { in: ["collection", "saved request"] } },
+      select: { resourceId: true, createdAt: true },
+    })).map(({ resourceId, createdAt }) => [resourceId, createdAt.getTime()]));
+    return projects.map((project) => {
+      const folders: CollectionSummary[] = project.collections.map((folder) => ({
+        ...folder, importOrder: order.get(folder.id), children: [],
+        requests: folder.requests.map((request) => ({ ...request, importOrder: order.get(request.id), incomplete: request.method === null })),
+      }));
+      const byId = new Map(folders.map((folder) => [folder.id, folder]));
+      const roots = folders.filter((folder) => !folder.parentCollectionId);
+      for (const folder of folders) {
+        if (folder.parentCollectionId) byId.get(folder.parentCollectionId)?.children.push(folder);
+      }
+      return { ...project, requests: project.requests.map((request) => ({ ...request, importOrder: order.get(request.id), incomplete: request.method === null })), collections: roots };
+    });
+  });
 }
 
 export async function createProject(tx: WorkspaceTransaction, access: WorkspaceAccess, name: string, description: string) {

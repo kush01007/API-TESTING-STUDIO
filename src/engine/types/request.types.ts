@@ -31,5 +31,6 @@ export interface HttpRequest {
   payload?: WirePayload;
   cookies?: FormField[];
   timeoutMs?: number;
+  maxRedirects?: number;
   auth?: RequestAuth;
 }

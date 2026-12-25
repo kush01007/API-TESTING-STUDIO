@@ -24,6 +24,10 @@ export function writeWorkspaceRequest(workspaceId: string | undefined, scope: { 
 }
 
 export async function renameWorkspaceRequest(workspaceId: string | undefined, scope: RequestScope, name: string, revision?: string, allowIncomplete = false) {
+  if (revision && allowIncomplete) {
+    const written = await writeWorkspaceRequest(workspaceId, scope, name, undefined, revision);
+    return { ...written, previousRevision: revision };
+  }
   const request = await loadWorkspaceRequest(workspaceId, scope);
   const { method, revision: previousRevision } = request;
   const draft = savedRequestContent(request);

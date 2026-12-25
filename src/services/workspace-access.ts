@@ -29,15 +29,17 @@ export async function provisionPersonalWorkspace(tx: WorkspaceTransaction, userI
 export async function workspaceAccess(tx: WorkspaceTransaction, workspaceId: string, userId: string, permission: WorkspacePermission) {
   const membership = await tx.workspaceMember.findUnique({
     where: { workspaceId_userId: { workspaceId, userId } },
-    select: { role: true, workspace: { select: { id: true, name: true, type: true } } },
+    select: { role: true, workspace: { select: { id: true, name: true, type: true, description: true, privateOwnerId: true } } },
   });
-  if (!membership || (membership.workspace.type === "PERSONAL" && (workspaceId !== userId || membership.role !== "OWNER"))) {
+  if (!membership || (membership.workspace.type !== "TEAM" && (membership.role !== "OWNER" ||
+    (membership.workspace.type === "PERSONAL" ? workspaceId : membership.workspace.privateOwnerId) !== userId))) {
     throw workspaceNotFound();
   }
   if ((permission === "edit" && !canEditWorkspace(membership.role)) || (permission === "admin" && membership.role !== "OWNER")) {
     throw jsonResponse({ message: "Your workspace role does not allow this action." }, 403);
   }
-  return { ...membership.workspace, role: membership.role, userId };
+  const { id, name, type, description } = membership.workspace;
+  return { id, name, type, description, role: membership.role, userId };
 }
 
 export async function lockWorkspace(tx: WorkspaceTransaction, workspaceId: string) {

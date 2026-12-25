@@ -7,6 +7,7 @@ import { CodeViewer, CopyButton } from "@/features/playground/workspace-code";
 import { Button, Tabs } from "@/features/playground/workspace-controls";
 import { sandboxPixel } from "@/features/playground/sandbox-assets";
 import { ActionMenu } from "./action-menu";
+import { useAssistantEntry } from "./assistant-entry";
 import { Blank, SearchField, SearchMatch } from "./controls";
 import { responsePresentation } from "./request-panel-data";
 import type { UtilityTab } from "./request-utility";
@@ -14,6 +15,9 @@ import type { ResponseSection } from "./request-tabs";
 import { MAX_HTML_PREVIEW, safeHtmlDocument } from "./safe-response-preview";
 
 const errorLabels = { "invalid-request": "Invalid request", "network-error": "Network error", timeout: "Request timed out", cancelled: "Cancelled" };
+const failureLabels = { "invalid-url": "Invalid URL", "blocked-destination": "Destination blocked", unavailable: "Execution unavailable",
+  "dns-failure": "DNS resolution failed", "connection-failure": "Connection failed", "tls-failure": "TLS verification failed",
+  "request-limit": "Request limit reached", "response-limit": "Response limit reached", "rate-limit": "Rate limit reached" };
 
 export function InspectionDetails({ inspection, pathNames = [] }: { inspection: RequestInspection; pathNames?: string[] }) {
   let address: URL | undefined;
@@ -64,18 +68,20 @@ function download(content: string, filename: string, image = false) {
   if (!image) setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
-export function ResponsePanel({ result, tab, setTab, pretty, setPretty, busy, canSend, stale, openUtility, actions, search, setSearch, validation }: {
+export function ResponsePanel({ result, tab, setTab, pretty, setPretty, busy, canSend, stale, openUtility, actions, search, setSearch, validation, headingId }: {
   result: RequestExecutionResult | null; tab: ResponseSection; setTab: (tab: ResponseSection) => void;
   pretty: boolean; setPretty: (pretty: boolean) => void; busy: boolean; canSend: boolean; stale: boolean;
-  openUtility: (tab: UtilityTab) => void; actions: ReactNode; search: string; setSearch: (value: string) => void;
-  validation?: string;
+  openUtility?: (tab: UtilityTab) => void; actions?: ReactNode; search: string; setSearch: (value: string) => void;
+  validation?: string; headingId?: string;
 }) {
   const group = useId();
+  const openAssistant = useAssistantEntry();
   const [find, setFind] = useState(false);
   const response = result?.kind === "response" ? result : undefined;
   const presentation = useMemo(() => response ? responsePresentation(response) : undefined, [response]);
   const { json = false, prettyBody = "", rawBody = "", headersText = "", bytes = 0 } = presentation ?? {};
   const capture = response?.capture;
+  const failure = result && result.kind !== "response" && result.failure ? failureLabels[result.failure] : result && result.kind !== "response" ? errorLabels[result.kind] : undefined;
   const contentType = response?.headers.find(([name]) => name.toLowerCase() === "content-type")?.[1];
   const media = capture?.mediaType || contentType?.split(";", 1)[0].toLowerCase() || "";
   const html = media === "text/html" || media === "application/xhtml+xml";
@@ -95,7 +101,7 @@ export function ResponsePanel({ result, tab, setTab, pretty, setPretty, busy, ca
   ];
   return <section className="dp-response-panel" aria-label="Response editor" aria-busy={busy}>
     <div className="dp-response-top">
-      <div className="dp-response-title"><Radio size={15} /><strong id="dp-response-heading" tabIndex={-1}>Response</strong></div>
+      <div className="dp-response-title"><Radio size={15} /><strong id={headingId} tabIndex={-1}>Response</strong></div>
       {response && <div className="dp-response-meta" role="status" aria-label="Response metadata">
         <span className="dp-status" data-tone={response.statusCode < 400 ? "positive" : response.statusCode < 500 ? "warning" : "negative"}><i className="dp-dot" />HTTP {response.statusCode}</span>
         <span><Clock3 size={13} />{response.durationMs.toFixed(1)} ms</span>
@@ -105,26 +111,37 @@ export function ResponsePanel({ result, tab, setTab, pretty, setPretty, busy, ca
     </div>
     <div className="dp-tab-line dp-response-tabs">
       <Tabs label="Response views" group={group} value={view} items={tabs} onChange={setTab} />
-      <ActionMenu label="Response tools" actions={[{ label: "Open utility panel", run: () => openUtility("tests") }]} />
+      {(openUtility || openAssistant && result) && <ActionMenu label="Response tools" actions={[
+        ...(openUtility ? [{ label: "Open utility panel", run: () => openUtility("tests") }] : []),
+        ...(openAssistant && result ? [{ label: response && response.statusCode < 400 ? "Explain response" : "Diagnose error", run: () => openAssistant({
+          prompt: (response && response.statusCode < 400 ? "Explain this HTTP response and suggest useful checks." : "Diagnose this request failure using the available evidence.") + (stale ? " This is an earlier execution." : ""),
+          attachments: [{ kind: response ? "response" : "failure", value: result }],
+        }) }] : []),
+      ]} />}
     </div>
-    {busy && <div className="dp-result-notice" role="status">{response ? "Waiting for sandbox response… Showing the previous response." : "Waiting for sandbox response…"}</div>}
+    {busy && <div className="dp-result-notice" role="status">{response ? "Waiting for the API… Showing the previous response." : "Waiting for the API…"}</div>}
     {stale && <div className="dp-result-notice text-warning" role="status">Request configuration changed. This response may be outdated.</div>}
     <div role="tabpanel" aria-labelledby={`${group}-tab-${view}`} id={`${group}-panel-${view}`} className="dp-response-content">
       {view === "diagnostics" ? <div className="dp-response-scroll dp-diagnostics">
         <dl className="dp-metadata">
-          <div><dt>Status</dt><dd>{busy ? "Running" : response ? "Response received" : result ? errorLabels[result.kind as keyof typeof errorLabels] : "Idle"}</dd></div>
+          <div><dt>Status</dt><dd>{busy ? "Running" : response ? "Response received" : failure ?? "Idle"}</dd></div>
           {result && <div><dt>Total duration</dt><dd>{result.durationMs.toFixed(1)} ms</dd></div>}
           {result?.kind !== "response" && result?.message && <div><dt>Diagnostic</dt><dd>{result.message}</dd></div>}
           {validation && <div><dt>Draft validation</dt><dd>{validation}</dd></div>}
           {response && <><div><dt>HTTP status</dt><dd>{response.statusCode}</dd></div><div><dt>Content type</dt><dd>{contentType ?? (media || "Unavailable")}</dd></div></>}
           {result?.requestBytes !== undefined && <div><dt>Request body bytes</dt><dd>{result.requestBytes}</dd></div>}
           {capture && <div><dt>Response body bytes read</dt><dd>{capture.bytes}{capture.complete ? "" : " (capture limit reached)"}</dd></div>}
+          {capture?.wireBytes !== undefined && <div><dt>Encoded response bytes</dt><dd>{capture.wireBytes}</dd></div>}
         </dl>
+        {response?.redirects?.length ? <details open><summary>Redirects ({response.redirects.length})</summary>
+          <dl className="dp-metadata">{response.redirects.map((hop, index) => <div key={index}><dt>HTTP {hop.status}</dt>
+            <dd>{hop.from}{hop.to && <> → {hop.to}</>}<small className="block text-secondary">{hop.followed ? "Followed" : hop.reason}</small></dd></div>)}</dl>
+        </details> : null}
         {result?.executed && <details><summary>{busy ? "Previous executed configuration" : "Executed configuration"} · redacted</summary><InspectionDetails inspection={result.executed} /></details>}
       </div> : <>
         {!result && !busy && <Blank title="No response yet" action={canSend && <Button form="studio-send-request" type="submit">Send request</Button>}>Send the current request to inspect its status, content and execution details.</Blank>}
         {!busy && result && result.kind !== "response" && <div className="dp-blank" role="alert"><AlertCircle size={21} className={result.kind === "cancelled" ? "text-secondary" : "text-negative"} />
-          <strong>{errorLabels[result.kind]}</strong><p>{result.message}</p>{result.durationMs > 0 && <p>{result.durationMs.toFixed(1)} ms</p>}
+          <strong>{failure}</strong><p>{result.message}</p>{result.durationMs > 0 && <p>{result.durationMs.toFixed(1)} ms</p>}
           {canSend && <Button form="studio-send-request" type="submit">Retry</Button>}
         </div>}
         {response && <>

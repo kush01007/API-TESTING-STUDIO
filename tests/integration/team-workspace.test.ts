@@ -75,6 +75,35 @@ test("creates a team with one owner and safe activity, and lists workspaces by m
   expect(db.workspaceMember.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ userId: owner.id }) }));
 });
 
+test("binds additional private workspaces to the creator and rejects another account even with a forged owner membership", async () => {
+  const privateWorkspace = { ...team, type: "PRIVATE", privateOwnerId: owner.id };
+  db.workspace.create.mockResolvedValue(privateWorkspace);
+  expect((await teams.POST(req("POST", { name: "My private workspace", description: "Personal projects", type: "PRIVATE" }))).status).toBe(201);
+  expect(db.workspace.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ privateOwnerId: owner.id, type: "PRIVATE" }) }));
+  db.workspaceMember.findUnique.mockResolvedValue({ workspace: privateWorkspace, role: "OWNER" });
+  expect((await invites.POST(req("POST", { workspaceId, email: guest.email, role: "EDITOR" }))).status).toBe(403);
+  account.mockResolvedValue(guest);
+  expect((await projects.GET(req("GET", undefined, "", workspaceId))).status).toBe(404);
+  expect((await teams.DELETE(req("DELETE", { workspaceId }))).status).toBe(404);
+});
+
+test("issues an owner-authorized fragment link without sending email and distinguishes revoked and expired invitations", async () => {
+  db.workspaceInvitation.create.mockResolvedValue(invite);
+  const result = await invites.POST(req("POST", { workspaceId, role: "EDITOR", email: guest.email, linkOnly: true }));
+  const link = new URL((await result.json()).link);
+  const raw = new URLSearchParams(link.hash.slice(1)).get("token");
+  expect(db.workspaceInvitation.create.mock.calls[0][0].data.tokenHash).toBe(hashOpaqueToken(raw));
+  expect(sendEmail).not.toHaveBeenCalled();
+  account.mockResolvedValue(guest);
+  jar.get.mockReturnValue({ value: token });
+  for (const [status, reason] of [["CANCELLED", "revoked"], ["ACCEPTED", "already accepted"], ["PENDING", "expired"]]) {
+    db.workspaceInvitation.findUnique.mockResolvedValue({ ...invite, status, expiresAt: new Date(0), workspace: team });
+    const response = await context.GET(req("GET"));
+    expect(response.status).toBe(410);
+    expect((await response.json()).message).toContain(reason);
+  }
+});
+
 test("permits editor resource writes but restricts team administration and rejects non-members", async () => {
   account.mockResolvedValue(guest);
   db.workspaceMember.findUnique.mockResolvedValue({ workspace: team, role: "EDITOR" });

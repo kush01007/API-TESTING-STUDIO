@@ -2,6 +2,8 @@
 
 ## Current cutover status
 
+See [Core Workbench UX](CORE_WORKBENCH_UX.md) for the shared theme, workspace discovery, tab restoration, interaction changes and deployment checks.
+
 The Workbench is now the primary application at `/`. The former Playground is preserved at `/legacy` for authenticated development reference. `/design-preview` retains the approved development-only visual blueprint with its mock interactions and future screens. The former `/workbench` integration route was removed at cutover. See the [Codebase Guide](CODEBASE_GUIDE.md) and [design preview notes](design-preview/README.md). The audit matrix and Phase 1–3 checkpoints below describe their historical implementation.
 
 ## Approved presentation recovery
@@ -374,6 +376,34 @@ See the [Phase 4 recovery and product review](design-preview/PHASE_4_RECOVERY.md
 The Workbench now uses the same bounded request builder for Send and the resolved preview, with independent body drafts, editable path parameters, cookie controls, and redacted response inspection. Suites, workflows, regression, and OpenAPI import consume the expanded request model. The saved configuration remains in the existing JSON column. See the completion report for coverage, supported formats, and outstanding work. [Advanced API Client](ADVANCED_API_CLIENT.md)
 
 Keep post-upgrade work focused on richer OpenAPI serialization and safe response capture. External API execution stays outside the current product scope until its execution and credential model has separate approval.
+
+## Execution History and Analytics
+
+History now records project-scoped Workbench executions in the existing run and result tables. The same records power the Analytics dashboard. Historical reruns use archived templates, current authorized environment values, and the existing sandbox boundary. Review the metric definitions, retention strategy, migration and verification results before extending the module. [Execution History and Analytics](EXECUTION_HISTORY_ANALYTICS.md)
+
+Retention policy controls and deep-history performance testing remain separate work.
+
+## Reports and export
+
+The Workbench now exports retained executions and project analytics from their existing tool surfaces. History supports the current execution, selections across pages and the applied filters. The download service renders PDF, CSV, JSON and JUnit XML as applicable. It uses the existing authorization rules and Analytics calculations. [Reports and Export](REPORTS_EXPORT.md)
+
+## External API execution
+
+The Workbench uses the same Send, Cancel and response controls for external execution. The Request options menu exposes timeout and redirect preferences. History reruns use current project and destination authorization. Operators choose Public or Restricted policy and verify production egress before enabling execution. PostgreSQL shares quotas, leases and cancellation across Workbench instances. [External execution](EXTERNAL_API_EXECUTION.md)
+
+## CLI and GitHub Actions
+
+Manage exposes access-token controls and an Integrations setup for scoped CLI commands and commit-pinned GitHub workflow YAML. History retains completed evidence and surfaces asynchronous jobs separately from recorded-result pagination. [CLI and GitHub Actions](CLI_CI_INTEGRATION.md)
+
+## AI test generation and cURL
+
+Testing supports an AI mode alongside rule-based generation. Manage provides model, credential and privacy controls. Import includes a data-only cURL preview and native save flow. The Workbench Assistant adds private project conversations and contextual entry points for requests, responses, Testing, Workflows, Regression, History and OpenAPI. Assistant test and assertion proposals can enter the existing AI generation review. [AI test generation](AI_TEST_GENERATION.md) · [AI Testing Assistant](AI_TESTING_ASSISTANT.md)
+
+Schedules adds a project-scoped list and inspector, contextual creation from saved resources, and links to retained History. The same worker runs schedules, CLI and CI. Personal workspaces inherit configured AI defaults, and a verified authoritative Google sign-in can connect an existing password account. [Scheduled Testing](SCHEDULED_TESTING.md) · [Authentication](AUTHENTICATION.md)
+
+Monitoring adds a Workbench navigation entry and **Monitor this API** in saved-request menus. The project list opens a detail inspector with health, response times, incidents, maintenance, check history and shared execution evidence. [API Health Monitoring](API_HEALTH_MONITORING.md)
+
+The Workbench bell opens recent notifications and full history. **Manage → Notifications** configures preferences, alert rules and destinations. Monitoring and Schedules link to scoped rule creation. **Manage → AI** selects the provider and shows privacy restrictions. [Notifications and AI providers](NOTIFICATIONS_AND_AI_PROVIDERS.md)
 
 ## Acceptance checklist
 

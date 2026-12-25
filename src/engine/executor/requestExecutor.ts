@@ -3,12 +3,19 @@
  */
 
 import type { HttpRequest, JsonValue } from "../types/request.types";
-import type { HttpResponse, RequestExecutionResult } from "../types/response.types";
+import type { HttpResponse, RedirectHop, RequestExecutionResult, TransportFailure } from "../types/response.types";
 import { buildHttpRequest, mediaType } from "./requestPayload";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 export const MAX_RESPONSE_BYTES = 256 * 1024;
+
+export type RequestTransport = (input: { outgoing: Request; request: HttpRequest; bytes: number; signal: AbortSignal }) =>
+  Promise<{ response: Response; wireBytes?: number; redirects?: RedirectHop[] }>;
+
+export class TransportError extends Error {
+  constructor(readonly failure: TransportFailure, message: string) { super(message); }
+}
 
 async function captureBytes(response: Response) {
   const reader = response.body?.getReader();
@@ -52,13 +59,20 @@ function parseResponseBody(text: string, contentType: string | null): Pick<HttpR
 export async function executeRequest(request: HttpRequest, cancellation?: AbortSignal, inspection?: {
   raster?: (type: string, bytes: Uint8Array) => "sandbox-pixel" | undefined;
   outgoing?: (outgoing: Request, bytes: number) => void;
+  transport?: RequestTransport;
+  maxTimeoutMs?: number;
 }): Promise<RequestExecutionResult> {
   const startTime = performance.now();
-  const cancelled = (requestBytes?: number): RequestExecutionResult => ({
-    kind: "cancelled", message: "Execution cancelled.", durationMs: performance.now() - startTime,
+  const stopped = (requestBytes?: number): RequestExecutionResult => ({
+    ...(cancellation?.reason instanceof TransportError
+      ? { kind: "network-error", failure: cancellation.reason.failure, message: cancellation.reason.message } as const
+      : cancellation?.reason instanceof DOMException && cancellation.reason.name === "TimeoutError"
+      ? { kind: "timeout", message: "The execution reached its total time limit." } as const
+      : { kind: "cancelled", message: "Execution cancelled." } as const),
+    durationMs: performance.now() - startTime,
     ...(requestBytes !== undefined && { requestBytes }),
   });
-  if (cancellation?.aborted) return cancelled();
+  if (cancellation?.aborted) return stopped();
   const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
@@ -83,15 +97,17 @@ export async function executeRequest(request: HttpRequest, cancellation?: AbortS
     };
   }
 
-  const timeout = AbortSignal.timeout(timeoutMs);
+  const effectiveTimeout = Math.min(inspection?.maxTimeoutMs ?? timeoutMs, timeoutMs);
+  const timeout = AbortSignal.timeout(effectiveTimeout);
   const signal = cancellation ? AbortSignal.any([cancellation, timeout]) : timeout;
   try {
     // Capture the target's redirect response without following it.
-    if (cancellation?.aborted) return cancelled(requestBytes);
+    if (cancellation?.aborted) return stopped(requestBytes);
     inspection?.outgoing?.(outgoing, requestBytes);
-    const response = await fetch(outgoing, { signal, redirect: "manual" });
+    const { response, wireBytes, redirects } = inspection?.transport ? await inspection.transport({ outgoing, request, bytes: requestBytes, signal })
+      : { response: await fetch(outgoing, { signal, redirect: "manual" }), wireBytes: undefined, redirects: undefined };
     const { bytes, complete } = await captureBytes(response);
-    if (cancellation?.aborted) return cancelled(requestBytes);
+    if (cancellation?.aborted) return stopped(requestBytes);
     const contentType = response.headers.get("content-type");
     const type = mediaType(contentType ?? "");
     const withheld = request.payload?.kind === "binary" || request.payload?.kind === "multipart" && request.payload.parts.some((part) => "file" in part);
@@ -115,17 +131,21 @@ export async function executeRequest(request: HttpRequest, cancellation?: AbortS
       headers,
       ...body,
       requestBytes,
-      capture: { mediaType: withheld ? "" : type, bytes: bytes.byteLength, complete, binary: binary || withheld, ...(withheld && { withheld: true }), ...(!withheld && raster && { raster }) },
+      capture: { mediaType: withheld ? "" : type, bytes: bytes.byteLength, complete, binary: binary || withheld, ...(withheld && { withheld: true }), ...(!withheld && raster && { raster }),
+        ...(wireBytes !== undefined && { wireBytes }) },
+      ...(redirects?.length && { redirects }),
       durationMs: performance.now() - startTime,
     };
-  } catch {
+  } catch (error) {
     const durationMs = performance.now() - startTime;
 
-    if (cancellation?.aborted) return cancelled(requestBytes);
+    if (cancellation?.aborted) return stopped(requestBytes);
     if (timeout.aborted) {
-      return { kind: "timeout", message: `Request timed out after ${timeoutMs} ms.`, durationMs, requestBytes };
+      return { kind: "timeout", message: `Request timed out after ${effectiveTimeout} ms.`, durationMs, requestBytes };
     }
 
+    if (error instanceof TransportError) return { kind: error.failure === "invalid-url" || error.failure === "request-limit" ? "invalid-request" : "network-error",
+      failure: error.failure, message: error.message, durationMs, requestBytes };
     return { kind: "network-error", message: "Could not complete the HTTP request.", durationMs, requestBytes };
   }
 }

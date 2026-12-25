@@ -8,7 +8,11 @@ Status: Integrated Workbench is the primary application at `/`; Phase 4 cutover 
 
 Future application feature development targets the primary Workbench at `/`. The prior Playground remains available at `/legacy` as an authenticated development reference. The development-only `/design-preview` route retains the approved visual blueprint for current and future screens and uses mock data. The temporary `/workbench` route was removed at cutover.
 
+Hosted CLI and CI execution uses saved definitions, project-scoped credentials and the same network policy as the Workbench. The versioned API and PostgreSQL queue support terminal and GitHub Actions runs. [CLI and CI integration](docs/CLI_CI_INTEGRATION.md)
+
 ## 1. Project at a glance
+
+The Workbench supports optional AI-assisted test proposals and source analysis. Reviewed proposals can become ordinary saved suites and run through the deterministic engine independently of AI. [AI test generation](docs/AI_TEST_GENERATION.md)
 
 | Item | Details |
 |---|---|
@@ -192,8 +196,8 @@ The agreed scope is GitHub Actions compatibility and a documented workflow, not 
 
 | Item | Decision |
 |---|---|
-| Scheduled testing and continuous monitoring | Deferred; not part of the current final scope. |
-| API health monitoring | Deferred. |
+| Scheduled testing | Shared execution worker, reviewed target revisions and retained History. [Scheduling](docs/SCHEDULED_TESTING.md) |
+| API health monitoring | Project monitors, health metrics and incident events on the same worker. [Monitoring](docs/API_HEALTH_MONITORING.md) |
 | Load and stress testing | Excluded. Response-time assertions remain included. |
 | Mock API server product feature | Excluded. A deliberately buggy development-only API is still needed for engine testing. |
 | Postman collection import | Later consideration; not required in the current scope. |
@@ -336,10 +340,12 @@ As of 12 December 2026 (IST):
 | Collaboration | Team workspace switcher, role-based access, email invitations, member management and paginated activity |
 | Environments | Named project configurations, per-user selection, write-only encrypted secrets, and shared `{{variable}}` resolution across testing tools |
 | Platform accounts | Password and Google sign-in, cross-browser password-account verification, unverified email correction, password recovery and account settings implemented. Workspace access requires a verified email. See [authentication and authorization](docs/AUTHENTICATION.md). |
-| Full workflow and test history persistence, CLI, CI/CD and AI features | Planned |
+| Execution History, Analytics and Reports | Retained request, test, assertion, workflow and regression results feed History and Analytics. The Workbench supports scoped PDF, CSV, JSON and JUnit exports. [Reports and Export](docs/REPORTS_EXPORT.md) |
+| External API execution | Implemented behind server opt-in for approved workspaces and public origins. Shared production use requires independently verified egress isolation and deployment-level limits. [External execution](docs/EXTERNAL_API_EXECUTION.md) |
+| CLI, CI/CD and AI features | Planned |
 | Final UI and branding | Electric Blue prototype approved. The Phase 3 development workbench integrates projects, Explorer, API Client, Tests, Workflows, Regression, OpenAPI, Environments, workspace settings, and Account. |
 
-The current execution routes run in development mode and target the loopback sandbox, capturing redirect responses. Directly entered request credentials, imported configurations, test results, chains and trusted baselines stay temporary. Saved requests retain reusable placeholders and scrub literal credentials. Server-authorized runs can resolve encrypted environment secrets. Account settings have separate Profile, Authentication, Security and Sessions views. OpenAPI supports a subset of schema constraints and requires users to set ambiguous expected statuses. [API limits and supported options](docs/API_REFERENCE.md)
+The execution routes serve the loopback sandbox in development and can reach configured public origins when external execution is enabled. Directly entered request credentials stay in memory. Saved requests retain reusable placeholders and scrub literal credentials. Server-authorized runs can resolve encrypted environment secrets. Account settings have separate Profile, Authentication, Security and Sessions views. OpenAPI supports a subset of schema constraints and requires users to set ambiguous expected statuses. [API limits and supported options](docs/API_REFERENCE.md)
 
 The [frontend integration plan](docs/FRONTEND_INTEGRATION_PLAN.md) records the Phase 2–4 implementation history and verification gates. Its Phase 1–3 matrices describe earlier candidate states; use the current [Codebase Guide](docs/CODEBASE_GUIDE.md) and architecture status for live paths. The Workbench is now primary at `/`; the legacy Playground is development-only at `/legacy`. Integrated tools share scoped draft and environment state.
 

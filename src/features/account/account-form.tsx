@@ -9,7 +9,7 @@ import { Button } from "@/features/playground/workspace-controls";
 import { validateCredentials, validateSignup } from "./account-input";
 import { accountError, beginGoogle, sendAccountRequest } from "./account-client";
 import { AccountFrame } from "./account-frame";
-import { AccountFeedback, accountInputStyle, accountPrimaryStyle } from "./account-actions";
+import { AccountFeedback, accountInputStyle, accountPrimaryStyle, useFieldError } from "./account-actions";
 import { withWorkbenchReturn } from "./workbench-return";
 import { GoogleMark } from "./google-mark";
 
@@ -20,6 +20,7 @@ export function AccountForm({ signup = false, configured, googleEnabled, notice,
   const [pending, setPending] = useState(false);
   const [openingGoogle, setOpeningGoogle] = useState(false);
   const [error, setError] = useState("");
+  const fields = useFieldError();
   const action = signup ? "Create account" : "Sign in";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -27,8 +28,9 @@ export function AccountForm({ signup = false, configured, googleEnabled, notice,
     if (pending || !configured) return;
     const input = Object.fromEntries(new FormData(event.currentTarget));
     const result = signup ? validateSignup(input) : validateCredentials(input);
-    if (!result.ok) { setError(result.message); return; }
     setError("");
+    if (!result.ok) { fields.show(event.currentTarget, result); return; }
+    fields.clear();
     setPending(true);
     try {
       const response = await sendAccountRequest(signup ? "signup" : "login", input);
@@ -52,21 +54,22 @@ export function AccountForm({ signup = false, configured, googleEnabled, notice,
 
   return <AccountFrame title={signup ? "Create an account" : "Sign in"} split
     description={signup ? "Set up an account for your API testing workspace." : "Continue to your API testing workspace."}>
-      {!configured && <p role="status" className="mt-4 text-negative">Enable workspace persistence and configure the database to use accounts.</p>}
+      {!configured && <p role="status" className="mt-4 text-negative">Account access is temporarily unavailable.</p>}
       {notice && !error && <p role="status" className="mt-4 rounded-md border border-line bg-background px-3 py-2">{notice}</p>}
-      <Button className="mt-6 min-h-10 w-full gap-2.5 transition-colors motion-reduce:transition-none" disabled={!googleEnabled || !configured || pending || openingGoogle} onClick={google}>
+      {googleEnabled && <><Button className="mt-4 min-h-9 w-full gap-2.5 transition-colors motion-reduce:transition-none" disabled={!configured || pending || openingGoogle} onClick={google}>
         <GoogleMark />
         {openingGoogle ? "Opening Google…" : "Continue with Google"}
       </Button>
-      {configured && !googleEnabled && <p className="mt-1 text-xs text-secondary">Google sign-in is unavailable.</p>}
-      <div className="my-5 flex items-center gap-3 text-xs text-secondary"><span className="h-px flex-1 bg-line" />or use your email<span className="h-px flex-1 bg-line" /></div>
-      <form className="space-y-4" onSubmit={submit}>
-        <fieldset disabled={pending || openingGoogle || !configured} className="min-w-0 space-y-4" aria-label={action}>
+      <div className="my-3 flex items-center gap-3 text-xs text-secondary"><span className="h-px flex-1 bg-line" />or use your email<span className="h-px flex-1 bg-line" /></div></>}
+      <form className="mt-4 space-y-3" onSubmit={submit}>
+        <fieldset disabled={pending || openingGoogle || !configured} className="min-w-0 space-y-3" aria-label={action}>
           {signup && <label className="block font-medium">Full name
-            <input name="name" autoComplete="name" required maxLength={100} className={`${accountInputStyle} mt-1 block w-full`} />
+            <input name="name" autoComplete="name" required maxLength={100} {...fields.input("name")} className={`${accountInputStyle} mt-1 block w-full`} />
+            {fields.message("name")}
           </label>}
           <label className="block font-medium">Email address
-            <input name="email" type="email" autoComplete="username" required maxLength={320} className={`${accountInputStyle} mt-1 block w-full`} />
+            <input name="email" type="email" autoComplete="username" required maxLength={320} {...fields.input("email")} className={`${accountInputStyle} mt-1 block w-full`} />
+            {fields.message("email")}
           </label>
           <div>
             <div className="flex flex-wrap justify-between gap-2">
@@ -76,17 +79,18 @@ export function AccountForm({ signup = false, configured, googleEnabled, notice,
             <div className="relative mt-1">
               <input id="account-password" name="password" type={visible ? "text" : "password"} className={`${accountInputStyle} w-full pr-10`}
                 autoComplete={signup ? "new-password" : "current-password"} required maxLength={256}
-                aria-describedby={signup ? "account-password-hint" : undefined} />
+                {...fields.input("password", signup ? "account-password-hint" : undefined)} />
               <Button variant="quiet" className="absolute inset-y-0 right-0 px-3" onClick={() => setVisible(!visible)}
                 aria-label={visible ? "Hide passwords" : "Show passwords"}>
                 {visible ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
               </Button>
             </div>
-            {signup && <p id="account-password-hint" className="mt-1 text-xs text-secondary">Use at least 15 characters. A passphrase works well.</p>}
+            {fields.message("password") || (signup && <p id="account-password-hint" className="mt-1 text-xs text-secondary">Use at least 15 characters. A passphrase works well.</p>)}
           </div>
           {signup && <label className="block font-medium">Confirm password
             <input name="confirmPassword" type={visible ? "text" : "password"} required maxLength={256}
-              autoComplete="new-password" className={`${accountInputStyle} mt-1 block w-full`} />
+              autoComplete="new-password" {...fields.input("confirmPassword")} className={`${accountInputStyle} mt-1 block w-full`} />
+            {fields.message("confirmPassword")}
           </label>}
           <Button variant="primary" type="submit" className={`${accountPrimaryStyle} w-full`}>
             {pending ? (signup ? "Creating account…" : "Signing in…") : action}

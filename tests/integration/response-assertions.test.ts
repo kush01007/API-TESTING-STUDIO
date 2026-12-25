@@ -6,6 +6,8 @@ import { POST as generate } from "@/app/api/playground/tests/generate/route";
 import { POST as runSuite } from "@/app/api/playground/tests/run/route";
 import { POST as runChain } from "@/app/api/playground/workflows/run/route";
 import type { AssertionDefinition } from "@/engine/types/assertion.types";
+import { assertionDrafts, buildResponseAssertions } from "@/features/playground/workspace-assertions";
+import { capturedPaths } from "@/features/workbench/assertion-table";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ currentUser: async () => ({ id: "signed-in-test-user", emailVerified: true }) }));
@@ -19,6 +21,18 @@ const schema: AssertionDefinition = {
 function post(value: unknown) {
   return new Request("http://localhost", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost", "X-Studio-Request": "1" }, body: JSON.stringify(value) });
 }
+
+test("round trips visual assertion edits and preserves literal keys and array indexes", () => {
+  const body = { "a.b": [{ id: 1 }] };
+  const path = capturedPaths(body).at(-1);
+  expect(path).toBe('["a.b",0,"id"]');
+  const rules: AssertionDefinition[] = [{ type: "body", path: ["a.b", 0, "id"], expected: 1 },
+    { type: "type", path: ["a.b"], expected: "array" }, { type: "required-field", path: ["a.b"] },
+    { type: "status", expected: 200 }, { type: "response-time", maxMs: 500 }, schema];
+  expect(buildResponseAssertions(assertionDrafts(rules))).toEqual(rules);
+  expect(() => buildResponseAssertions([{ id: "row", type: "required-field", path: "[]", value: "" }])).toThrow(/nonempty/);
+  expect(capturedPaths(Array.from({ length: 500 }, (_, index) => index))).toHaveLength(150);
+});
 
 test("runs all six response assertion kinds without mutating the submitted request", async () => {
   vi.stubEnv("NODE_ENV", "development");

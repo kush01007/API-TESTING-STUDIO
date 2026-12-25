@@ -1,5 +1,5 @@
 /**
- * Purpose: Previews validated sandbox test cases without executing them.
+ * Purpose: Previews validated test cases without sending outbound requests.
  */
 
 import { playgroundRedactor } from "@/features/playground/playground-output-redaction";

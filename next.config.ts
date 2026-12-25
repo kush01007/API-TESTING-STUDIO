@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  outputFileTracingIncludes: {
+    "/api/workspace/reports": ["./node_modules/geist/dist/fonts/geist-sans/Geist-{Regular,Bold}.ttf",
+      "./node_modules/geist/dist/fonts/geist-mono/GeistMono-Regular.ttf"],
+  },
   // The provider returns short-lived credentials in the OAuth callback query.
   logging: {
     incomingRequests: {

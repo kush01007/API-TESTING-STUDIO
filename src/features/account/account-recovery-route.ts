@@ -45,7 +45,7 @@ export function resendVerification(request: Request) {
         return jsonResponse({ message: "Email delivery is currently unavailable. Try again after the resend timer." }, 503,
           { "Retry-After": String(result.retryAfter) });
       }
-      const message = result.status === "sent" ? "Brevo accepted the verification email. Check your inbox." : "This address is already verified.";
+      const message = result.status === "sent" ? "Verification email accepted for sending. Check your inbox." : "This address is already verified.";
       return jsonResponse({ message, cooldownSeconds: result.status === "sent" ? result.retryAfter : 0 });
     });
   });
@@ -98,15 +98,30 @@ export function correctEmail(request: Request) {
   });
 }
 
+export function requestPasswordSetup(request: Request) {
+  return accountRequest(request, async () => {
+    const user = await currentUser();
+    if (!user?.emailVerified) return signInRequired();
+    return limitAccountAction("resend", user.id, async () => {
+      const result = await sendAccountLink(user.id, "PASSWORD_SETUP", user.email);
+      if (result.status === "cooldown") return jsonResponse({ message: "Wait a minute before requesting another link." }, 429);
+      if (result.status !== "sent") return jsonResponse({ message: "Password setup is unavailable for this account." }, 409);
+      return jsonResponse({ message: "Check your verified inbox for a password setup link." });
+    });
+  });
+}
+
 export function resetPassword(request: Request) {
   return accountRequest(request, async () => {
-    const { token, password, confirmPassword } = await accountInput(request);
+    const { token, password, confirmPassword, setup } = await accountInput(request);
     const key = hashOpaqueToken(token);
     if (!key) return invalidLink();
     const valid = validateNewPassword(password, confirmPassword);
     if (!valid.ok) return jsonResponse({ message: valid.message }, 400);
     return limitAccountAction("reset", key, async () => {
-      if (!(await replaceForgottenPassword(token, valid.value))) return invalidLink();
+      const user = setup === true ? await currentUser() : null;
+      if (setup === true && !user?.emailVerified) return signInRequired();
+      if (!(await replaceForgottenPassword(token, valid.value, user?.id))) return invalidLink();
       if (await currentSessionToken()) await clearSessionCookie();
       return jsonResponse({ message: "Password reset. Sign in with your new password." });
     });

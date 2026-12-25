@@ -67,7 +67,7 @@ export async function getAutomation(tx: WorkspaceTransaction, workspaceId: strin
 export async function automationRunDefinition(tx: WorkspaceTransaction, workspaceId: string, projectId: string, kind: AutomationKind, id: string, revision: unknown) {
   const saved = await getAutomation(tx, workspaceId, projectId, kind, id, false);
   if (saved.revision !== revision) throw jsonResponse({ message: "Reopen the saved definition before running it." }, 409);
-  return saved.definition;
+  return saved;
 }
 
 async function suiteDefinition(tx: WorkspaceTransaction, access: WorkspaceAccess, projectId: string, input: unknown) {

@@ -4,18 +4,21 @@
 
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { GitCompareArrows, ScanLine } from "lucide-react";
 import { detectRegression, type RegressionResult } from "@/engine/regression/regressionDetector";
 import { validateRegressionSnapshot } from "@/engine/regression/resultComparator";
 import type { HttpRequest } from "@/engine/types/request.types";
 import type { HttpResponse } from "@/engine/types/response.types";
 import { SANDBOX_ORIGIN } from "@/features/playground/playground-config";
-import { executePlaygroundRequest } from "@/features/playground/playground-request-client";
+import { executePlaygroundRequest, historyHeaders } from "@/features/playground/playground-request-client";
+import { beginExecution } from "@/features/playground/execution-client";
 import type { EnvironmentScope } from "@/features/workspace/environment-data";
 import { CodeViewer } from "@/features/playground/workspace-code";
 import { Button, ConfirmButton, EmptyState, LoadingState, ResultDetails, StatusBadge } from "@/features/playground/workspace-controls";
 import { AutomationLibrary, type SavedItem } from "./automation-library";
+import { ExecutionExport } from "./report-export";
+import { AssistantAction } from "./assistant-entry";
 import type { RegressionOptions } from "@/engine/regression/resultComparator";
 import { playgroundHeaders } from "@/features/playground/playground-request-client";
 
@@ -47,10 +50,11 @@ function ResponseSnapshot({ title, response }: { title: string; response?: HttpR
   </section>;
 }
 
-export function PlaygroundRegression({ response, revision, exampleLoaded, buildRequest, onLoadExample, workspaceId, projectId, requestId, readOnly = false, environment, scopeKey, onAccessError }: {
+export function PlaygroundRegression({ response, revision, exampleLoaded, buildRequest, onLoadExample, workspaceId, projectId, requestId, readOnly = false, environment, scopeKey, onAccessError, sandboxAvailable = true }: {
   response?: HttpResponse;
   revision: object;
   exampleLoaded: boolean;
+  sandboxAvailable?: boolean;
   buildRequest: () => HttpRequest;
   onLoadExample: () => boolean;
   workspaceId?: string;
@@ -63,9 +67,11 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
   const id = useId();
   const [filter, setFilter] = useState("all");
   const inFlight = useRef(false);
+  const execution = useRef<ReturnType<typeof beginExecution>>(null);
+  useEffect(() => () => execution.current?.abort(), []);
   const [baseline, setBaseline] = useState<{ fingerprint: string; response: HttpResponse; scopeKey?: string; receipt?: string } | null>(null);
   const [saved, setSaved] = useState<SavedItem<SavedBaseline> | null>(null);
-  const [comparison, setComparison] = useState<{ revision: object; response: HttpResponse; result: RegressionResult } | null>(null);
+  const [comparison, setComparison] = useState<{ revision: object; response: HttpResponse; result: RegressionResult; runId?: string } | null>(null);
   const [ignored, setIgnored] = useState("");
   const [compareValues, setCompareValues] = useState(true);
   const [toleranceMs, setToleranceMs] = useState("100");
@@ -97,6 +103,8 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
       const snapshot = { ...response };
       delete snapshot.captureReceipt;
       delete snapshot.executed;
+      if ("runId" in snapshot) delete snapshot.runId;
+      if ("historyError" in snapshot) delete snapshot.historyError;
       setBaseline({ fingerprint: identity, response: snapshot, scopeKey, receipt: captureReceipt });
       setNotice(baseline ? "Trusted baseline replaced." : "Trusted baseline captured.");
     } catch (problem) {
@@ -112,24 +120,29 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
     inFlight.current = true;
     clearResults();
     setBusy("compare");
+    const tracked = beginExecution(workspaceId);
+    execution.current = tracked;
     try {
       const request = buildRequest();
       // Validate the paths and limits before issuing a potentially state-changing request.
       detectRegression(baseline.response, baseline.response, options);
-      if (saved && !baseline.fingerprint) {
-        const reply = await fetch("/api/playground/regression", { method: "POST", headers: playgroundHeaders(workspaceId, environment),
-          body: JSON.stringify({ id: saved.id, projectId, revision: saved.revision, request, options }) });
+      if (baseline.fingerprint && await fingerprint(request, scopeKey) !== baseline.fingerprint) {
+        throw new Error("The request or environment differs from the baseline. Restore the original configuration or capture a new baseline.");
+      }
+      if (saved && !baseline.fingerprint || baseline.receipt && projectId && workspaceId) {
+        const archive = saved && !baseline.fingerprint ? { id: saved.id, revision: saved.revision } : { receipt: baseline.receipt, snapshot: baseline.response };
+        const reply = await fetch("/api/playground/regression", { method: "POST", headers: {
+          ...playgroundHeaders(workspaceId, environment), ...historyHeaders(projectId, requestId), ...tracked.headers,
+        }, signal: tracked.signal, body: JSON.stringify({ ...archive, projectId, request, options }) });
         if (reply.status === 401 || reply.status === 403) onAccessError?.(reply.status);
         const data = await reply.json();
         if (!reply.ok) throw new Error(data.message ?? "Could not compare the responses.");
-        setComparison({ revision, response: data.response, result: data.result });
+        setComparison({ revision, response: data.response, result: data.result, runId: data.runId });
         setNotice(data.historyError ?? "Comparison saved to history.");
         return;
       }
-      if (await fingerprint(request, scopeKey) !== baseline.fingerprint) {
-        throw new Error("The request or environment differs from the baseline. Restore the original configuration or capture a new baseline.");
-      }
-      const { result: captured, status } = await executePlaygroundRequest(request, workspaceId, environment);
+      const { result: captured, status } = await executePlaygroundRequest(request, workspaceId, environment,
+        { ...tracked, headers: { ...tracked.headers, ...historyHeaders(projectId, requestId) } });
       if (status === 401 || status === 403) onAccessError?.(status);
       if (captured.kind !== "response") throw new Error(`Request execution error: ${captured.message}`);
       const result = detectRegression(baseline.response, captured, options);
@@ -138,6 +151,7 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
       setError(problem instanceof Error ? problem.message : "Could not compare the responses.");
     } finally {
       inFlight.current = false;
+      execution.current = null;
       setBusy(null);
     }
   }
@@ -200,7 +214,7 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
           {!validTolerances && <p className="text-xs text-warning">Enter nonnegative numbers for both tolerances.</p>}
         </div>
       </div>
-      <details className="min-w-0 rounded-md border border-line px-3 py-2">
+      {sandboxAvailable && <details className="min-w-0 rounded-md border border-line px-3 py-2">
         <summary className="cursor-pointer text-xs font-medium text-secondary">Sandbox demo · development only</summary>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <Button onClick={() => { if (onLoadExample()) clearResults(); }}>Load Sandbox Example</Button>
@@ -210,10 +224,11 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
             {version && <span className="text-xs text-secondary">Last selected version: {version}</span>}
           </>}
         </div>
-      </details>
+      </details>}
     </fieldset>
 
-    {busy && <LoadingState>Running comparison…</LoadingState>}
+    {busy && <div className="dp-pane-toolbar"><LoadingState>{busy === "compare" ? "Running comparison…" : "Preparing regression evidence…"}</LoadingState>
+      {busy === "compare" && <Button onClick={() => void execution.current?.cancel()}>Cancel comparison</Button>}</div>}
     {notice && <p className="dp-help-line text-positive" role="status">{notice}</p>}
     {error && <p className="dp-form-message text-negative" role="alert">{error}</p>}
     {stale && <p className="dp-result-notice text-warning" role="status">Outdated comparison. Run a fresh comparison.</p>}
@@ -221,7 +236,10 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
     <section className="dp-workpane" aria-label="Comparison results"><div className="dp-pane-heading"><div><h2>Comparison results</h2><p>{shown ? `${shown.result.differences.length} changes` : "Compare both responses to inspect changes."}</p></div>
       {shown && <StatusBadge tone={stale ? "warning" : shown.result.status === "REGRESSION" ? "negative" : shown.result.status === "CHANGED" ? "warning" : "positive"}>{stale ? "Outdated" : shown.result.status}</StatusBadge>}</div>
       <div className="dp-pane-toolbar dp-regression-results-toolbar"><label className="dp-test-status">Severity<select className="studio-control" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">All severities</option>{Object.entries(severityLabels).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-        {shown && <p role="status">Breaking {shown.result.counts.breaking} · Non-breaking {shown.result.counts.nonBreaking} · Informational {shown.result.counts.informational}</p>}</div>
+        {shown && <><p role="status">Breaking {shown.result.counts.breaking} · Non-breaking {shown.result.counts.nonBreaking} · Informational {shown.result.counts.informational}</p>
+          <AssistantAction label="Explain differences" prompt={`Explain these regression differences. Separate observations from possible causes.${stale ? " This comparison is outdated." : ""}`}
+            attachments={() => [...(saved ? [{ kind: "baseline" as const, id: saved.id, name: saved.name }] : []), { kind: "regression", value: shown.result }]} />
+          <ExecutionExport workspaceId={workspaceId} projectId={projectId} id={shown.runId} kind="REGRESSION" description="Last regression comparison" /></>}</div>
       {shown ? <div className="dp-table-wrap"><table className="dp-table dp-regression"><thead><tr><th>Path</th><th>Change</th><th>Severity</th><th>Baseline</th><th>Current</th></tr></thead><tbody>
         {visibleDifferences.map((difference,index) => <tr key={index}><td><code>{difference.path}</code></td><td>{categoryLabels[difference.category]}</td><td>{severityLabels[difference.severity]}</td>
           <td><del className="dp-diff-remove"><code>{JSON.stringify(difference.previous) ?? "Absent"}</code></del>{difference.previousType && <small>{difference.previousType}</small>}</td>

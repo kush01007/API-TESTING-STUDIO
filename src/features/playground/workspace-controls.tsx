@@ -1,7 +1,7 @@
 /** Purpose: Provides accessible workspace controls, HTTP tags, and execution badges. */
 
 import { Check, ChevronDown, ChevronRight, Ellipsis, Eye, EyeOff, LoaderCircle } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { HTTP_METHODS } from "./playground-config";
 import { WorkspaceTooltip } from "./workspace-tooltip";
@@ -249,7 +249,13 @@ export function EmptyState({ children, title, icon, action, compact }: {
   </div>;
 }
 
+export const SuccessFeedback = createContext<((text: string) => void) | undefined>(undefined);
+
 export function Notice({ tone = "info", children, action }: { tone?: "info" | "success" | "error"; children: ReactNode; action?: ReactNode }) {
+  const notify = useContext(SuccessFeedback);
+  const message = tone === "success" && !action && typeof children === "string" ? children : "";
+  useEffect(() => { if (message) notify?.(message); }, [message, notify]);
+  if (message && notify) return null;
   const color = { info: "border-line bg-panel text-secondary", success: "border-line bg-positive-bg text-positive", error: "border-line bg-negative-bg text-negative" }[tone];
   return <div role={tone === "error" ? "alert" : "status"} className={`flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs ${color}`}>
     <span className="min-w-0 flex-1 wrap-anywhere">{children}</span>{action}

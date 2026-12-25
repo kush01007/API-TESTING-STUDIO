@@ -20,7 +20,7 @@
 | Application services & PostgreSQL/Prisma | **Local workspace implemented** | Neon setup and Prisma migration are available. Projects, collections, and saved requests use database-backed services. |
 | Web UI pages & Route Handlers (`src/app`) | **Authenticated workspace implemented** | Private API Workspace, OpenAPI Import and Chained Testing. Sandbox tools remain development-only. |
 | Platform accounts | **Implemented** | Password and Google sign-in use database-backed sessions. Verification, recovery and account settings share the existing authorization boundary. |
-| AI assistance (`src/ai`) | **Planned** | Optional enhancement placeholders only; provider not finalized. |
+| AI assistance (`src/ai`) | **Implemented** | Standard privacy with OpenRouter or SandBase and optional strict OpenRouter routing. |
 | Local CLI & GitHub Actions (`cli`, `.github/workflows`) | **Planned** | CLI placeholders created; workflow YAML deferred. |
 | Automated tests (`tests`) & Vitest config | **Implemented** | Node-based unit and route integration tests run with `npm test` and require no server. |
 | Development sandbox API (`sandbox`) | **Implemented** | Express loopback fixtures for registration, authentication, workflows, and regression comparison. |
@@ -72,22 +72,32 @@ Request validation rules describe request mutations. Response assertions are exp
 
 The Raw response view displays captured text as-is and serializes captured JSON compactly. Exact wire bytes are unavailable through the current redacted response contract.
 
-The Next.js handlers validate and redact data at the web boundary. Execution is development-only, locked to the sandbox origin, and captures redirect responses. Suites and chains have bounded size, chains validate each resolved target, and comparisons enforce snapshot size and depth limits. The engine stays independent of persistence, browser navigation, and the Playground origin policy.
+The Next.js handlers validate and redact data at the web boundary. They pass one transport to the core engine for manual requests, suites, assertions, chains, comparisons and archived reruns. Public execution requires a verified session and scoped edit access. Restricted execution also requires workspace and origin allowlists. PostgreSQL manages admission, per-hop quotas, expiring leases and cancellation across workers. DNS and pinned sockets use a provisioned egress path in production. The exact sandbox origin is development-only. [External execution](EXTERNAL_API_EXECUTION.md)
 
 ### Persistent workspace
 
-Each personal workspace is private and has one Owner. A team workspace can have one Owner and multiple Editors and Viewers. `WorkspaceMember` is the many-to-many join between accounts and workspaces and the source of truth for roles. Each project belongs to one workspace. An unassigned legacy project has no workspace and is invisible through ordinary routes.
+`src/ai` defines the provider contract, OpenAI-compatible transport and bounded structured proposal validation. AI test generation and the Assistant share workspace credentials, compatible models and atomic PostgreSQL usage reservations. The Assistant resolves explicitly attached IDs under the current workspace and project, persists private sanitized turns and uses conversation revisions to guard writes. Reviewed proposals enter the existing request, suite, workflow and AI draft services. The engine and CLI run independently of the provider. [AI test generation](AI_TEST_GENERATION.md) · [AI Testing Assistant](AI_TESTING_ASSISTANT.md)
+
+PostgreSQL records notification events, individual inbox rows and delivery jobs with the originating workspace, monitoring or execution change. The existing execution worker claims deliveries, rechecks permissions and destination policies and records submission outcomes. [Notifications and provider profiles](NOTIFICATIONS_AND_AI_PROVIDERS.md)
+
+Scheduled Testing dispatches due occurrences through the same PostgreSQL queue and worker as CLI and CI. The schedule, occurrence identity, reviewed configuration revision and initiating actor bind outbound authorization for each hop. The worker retains results in existing History under the Scheduled source. [Scheduling policies and deployment](SCHEDULED_TESTING.md)
+
+Monitoring uses the same dispatch, lease, cancellation and outbound authorization paths. A monitor extends a schedule with health expectations. Worker completion persists evidence, a sample, UTC totals and incident changes atomically. The engine stays independent of the persistence layer. [Monitoring policies and deployment](API_HEALTH_MONITORING.md)
+
+CLI and GitHub Actions use a versioned bearer API and PostgreSQL-backed queue. Workers execute encrypted definition snapshots through the same scoped outbound leases and transport. Queue claims are atomic and fenced. A lost running lease becomes an error and requires an explicit new submission. [Automation architecture and deployment](CLI_CI_INTEGRATION.md)
+
+Each account has a default personal workspace. Additional private workspaces have independent IDs, a designated owner and one Owner membership. The access layer checks both the membership and `privateOwnerId`. A database trigger rejects membership writes for other users or roles in private workspaces. A team workspace can have one Owner and multiple Editors and Viewers. `WorkspaceMember` is the many-to-many join between accounts and workspaces and the source of truth for roles. Each project belongs to one workspace. An unassigned legacy project has no workspace and is invisible through ordinary routes.
 
 The sidebar sends the selected workspace ID to the Route Handler. The handler resolves the verified session, and the service resolves the corresponding membership and scopes the Prisma query to the workspace and every parent ID. Authorization comes from those database rows. Mutations and role changes acquire the same workspace row lock, preventing a concurrent role change from racing a resource write. Reads return a scrubbed saved definition without executing it. Switching workspaces creates a fresh editor after confirmation when there is temporary work to discard. [Session and verification flow](AUTHENTICATION.md)
 
 | Permission | Owner | Editor | Viewer |
 |---|---|---|---|
 | Read shared resources, membership and activity | Yes | Yes | Yes |
-| Change resources or execute workspace-scoped sandbox requests and tests | Yes | Yes | No |
+| Change resources or execute authorized workspace-scoped requests and tests | Yes | Yes | No |
 | Rename or delete the team, manage members and invitations | Yes | No | No |
 | Leave the team | No | Yes | Yes |
 
-Authentication establishes who made the call. Authorization checks what that account may do in the selected workspace. Workspace and full parent predicates make a guessed resource ID insufficient to read or change another tenant's records. A missing membership or mismatched parent returns 404. A recognized member lacking a permission receives 403. Development-only, sandbox-origin and redirect restrictions still apply to execution. The existing unscoped runner accepts independent, unsaved request configurations and has no ability to load another workspace's data.
+Authentication establishes who made the call. Authorization checks the selected workspace and project. A missing membership or mismatched parent returns 404. A member lacking edit permission receives 403. External execution applies the current Public or Restricted policy after variable resolution. The unscoped development runner accepts independent drafts for the exact sandbox origin.
 
 ```mermaid
 flowchart LR
@@ -97,10 +107,10 @@ flowchart LR
   D -- No --> E[Reject access]
   D -- Yes --> F[Apply workspace and full parent predicates]
   F --> G[Read or write scrubbed configuration]
-  C --> H[For execution also enforce local sandbox policy]
+  C --> H[For execution also enforce outbound destination policy]
 ```
 
-The owner sends an email-bound invitation through Brevo. Only the hash of the random invitation token is stored in PostgreSQL. A URL fragment carries the raw token to the review page, which stages it in a short-lived HttpOnly browser cookie so normal password or Google sign-in and email verification can complete. No request to the review page accepts an invitation. Explicit acceptance locks the workspace and account, checks the current verified address and live token, inserts membership, and consumes the invitation in one transaction. Resending rotates the token. Workspace activity records only actor ID, resource ID and type, action and time. The server pages that history 25 rows at a time.
+Team owners can send an email invitation or copy a link for the same verified recipient. Both expire after seven days. Only the hash of the random invitation token is stored in PostgreSQL. A URL fragment carries the raw token to the review page, which stages it in a short-lived HttpOnly browser cookie so normal password or Google sign-in and email verification can complete. No request to the review page accepts an invitation. Explicit acceptance locks the workspace and account, checks the current verified address and live token, inserts membership, and consumes the invitation in one transaction. Resending or replacing a link rotates the token. Workspace activity records only actor ID, resource ID and type, action and time. The server pages that history 25 rows at a time.
 
 Members reload the saved library to see each other's changes. Editor drafts and execution results remain in browser memory, and only membership-backed setup is shared. Invitation sending uses the existing per-process rate limiter plus a persisted destination cooldown. A multi-instance deployment would require a shared limiter. Team deletion also removes its activity history.
 
@@ -143,7 +153,7 @@ erDiagram
 | User | Account with normalized email, display name and an optional salted password hash or Google identity. |
 | Session | Hash of an opaque browser token with a seven-day expiration. Sessions cascade when an account is deleted. |
 | AccountToken | Single-use verification or password reset hash bound to the intended address, with expiration and one current row per account and purpose. |
-| Workspace | Private personal workspace or shared team workspace. The personal workspace ID is deterministic for idempotent provisioning. |
+| Workspace | Default personal, additional owner-bound private or shared team workspace. The personal workspace ID is deterministic for idempotent provisioning. |
 | WorkspaceMember | Unique account/workspace membership with its assigned role. A partial unique index permits one Owner. |
 | WorkspaceInvitation | Address-bound single-use token hash, role, inviter, status, expiration and timestamps. |
 | WorkspaceActivity | Minimal records of successful workspace, membership and resource changes. |
@@ -164,7 +174,7 @@ UUID keys and foreign keys enforce parentage. Cascades remove team workspace, pr
 
 ### Environment resolution
 
-An environment supplies reusable configuration to a request template. Development usually points to a developer's local API, staging to a pre-release service, and production to the live service. Those names are descriptive. The same local sandbox rule still applies at execution.
+An environment supplies reusable configuration to a request template. Its name is descriptive. Resolved URLs, including workflow-extracted values, pass the outbound destination policy at execution.
 
 PostgreSQL keeps environments relational so project ownership, unique names and user selection can be enforced by foreign keys and indexes. Variables are bounded, versioned JSONB entries because the editor loads and saves the set as a unit. The database retains stable variable IDs, types and enabled flags. Secret fields hold authenticated AES-256-GCM ciphertext bound to the environment and variable IDs. A fresh nonce is used per replacement. Unlike hashing, encryption lets an authorized server recover the credential for the outbound request. The browser reads only a secret's metadata and whether it has a configured value. Duplicates omit ciphertext. [Key configuration and recovery](DATABASE.md#configure-environment-secrets)
 
@@ -175,7 +185,7 @@ flowchart LR
   C --> D[Decrypt enabled secrets on server execution]
   D --> E[Expand placeholders with the independent engine]
   R[Values extracted from earlier successful chain steps] --> E
-  E --> F[Validate resolved target and sandbox policy]
+  E --> F[Validate resolved target and outbound policy]
   F --> G[Execute with redirect following disabled]
   G --> H[Redact and return captured result]
 ```
@@ -233,7 +243,7 @@ Business logic and direct database orchestration must live in `src/services/**`,
 
 Architectural placeholders under `src/lib/security/` reserve clean boundaries for:
 
-- **SSRF protection (`ssrfProtection.ts`):** Hosted web execution must block private/internal IP ranges, cloud metadata endpoints, unsafe redirects, and DNS rebinding risks. Local CLI execution targets developer-owned `localhost` APIs under a separate local policy and must never become an SSRF bypass in hosted execution.
+- **Hosted execution policy** uses `outbound-store.ts` for PostgreSQL admission and cancellation, `outbound-destination.ts` for public DNS and `outbound-transport.ts` for pinned TLS connections and redirect checks. Production deployment requires an independently verified egress firewall. [External execution](EXTERNAL_API_EXECUTION.md)
 - **Secret encryption (`encryption.ts`):** Secure storage of saved user API credentials and environment secrets.
 - **Secret redaction (`secretRedaction.ts`):** Redacting tokens, keys, and sensitive headers from logs, exported reports, and AI context.
 - **Rate limiting (`rateLimiter.ts`):** Protecting backend endpoints and hosted execution resources.

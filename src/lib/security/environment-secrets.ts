@@ -16,6 +16,16 @@ function encryptionKey() {
   return key;
 }
 
+export function environmentSecretStorageAvailable() {
+  try {
+    encryptionKey();
+    return true;
+  } catch (error) {
+    if (error instanceof EnvironmentSecretError) return false;
+    throw error;
+  }
+}
+
 export function encryptEnvironmentSecret(value: string, environmentId: string, variableId: string): EncryptedSecret {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);

@@ -16,19 +16,19 @@ function checkSendLimit(userId: string) {
 
 export async function POST(request: Request) {
   return workspaceResponse(request, async (user) => {
-    const { workspaceId, email, role } = await workspaceInput(request);
+    const { workspaceId, email, role, linkOnly } = await workspaceInput(request);
     const address = validateEmail(email);
     if (!address.ok) throw new WorkspaceInputError(address.message);
     checkSendLimit(user.id);
-    return sendWorkspaceInvitation(idOf(workspaceId), user.id, { email: address.value, role: invitedRoleOf(role) });
+    return sendWorkspaceInvitation(idOf(workspaceId), user.id, { email: address.value, role: invitedRoleOf(role) }, linkOnly === true);
   }, 201);
 }
 
 export async function PATCH(request: Request) {
   return workspaceResponse(request, async (user) => {
-    const { workspaceId, invitationId } = await workspaceInput(request);
+    const { workspaceId, invitationId, linkOnly } = await workspaceInput(request);
     checkSendLimit(user.id);
-    return sendWorkspaceInvitation(idOf(workspaceId), user.id, { invitationId: idOf(invitationId) });
+    return sendWorkspaceInvitation(idOf(workspaceId), user.id, { invitationId: idOf(invitationId) }, linkOnly === true);
   });
 }
 

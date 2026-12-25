@@ -19,7 +19,7 @@ export function AccountWorkspacePreview() {
     <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
       <span className="text-xs font-semibold">Response</span>
       <div className="flex items-center gap-3 font-mono text-xs">
-        <span className="font-semibold text-positive">201 Created</span><span className="text-secondary">24.8 ms</span>
+        <span className="font-semibold text-positive">201 Created</span>
       </div>
     </div>
     <pre className="m-0 border-y border-line bg-editor px-3.5 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere"><code>
@@ -34,10 +34,6 @@ export function AccountWorkspacePreview() {
         <li className="flex items-center gap-2"><Check size={13} aria-hidden="true" className="shrink-0 text-positive" />
           <span className="sr-only">Passed. </span>body.message is a string</li>
       </ul>
-    </div>
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-line bg-sidebar px-3.5 py-2.5 text-xs">
-      <span className="text-secondary">Registration suite</span>
-      <div className="flex gap-3 font-mono font-medium"><span className="text-positive">5 passed</span><span className="text-negative">2 failed</span></div>
     </div>
   </figure>;
 }

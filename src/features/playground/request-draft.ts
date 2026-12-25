@@ -8,12 +8,12 @@ import { applyPathParameters, pathParameters } from "@/features/workspace/path-t
 import { filePlaceholders, type AdvancedDraft } from "@/features/workspace/advanced-draft";
 import { savedDraft, sensitiveName, WorkspaceInputError, type DraftField, type RequestMethod, type RequestRow } from "@/features/workspace/workspace-data";
 import { DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, SANDBOX_ORIGIN, supportsRequestBody } from "./playground-config";
-import { emptyAuth, requestAuth, type AuthDraft } from "./playground-auth";
-import { parseJson } from "./workspace-code";
+import { emptyAuth, requestAuth, parseJson, type AuthDraft } from "./request-draft-values";
 
 export type DraftRow = RequestRow & { id: number };
 export type RequestDraft = {
-  method: RequestMethod; url: string; timeout: string; headers: DraftRow[]; queries: DraftRow[]; bodyText: string; auth: AuthDraft; advanced?: AdvancedDraft;
+  method: RequestMethod; url: string; timeout: string; headers: DraftRow[]; queries: DraftRow[]; bodyText: string; auth: AuthDraft;
+  advanced?: AdvancedDraft; maxRedirects?: number;
 };
 export const registrationUrl = `${SANDBOX_ORIGIN}/api/register`;
 export const exampleBody = JSON.stringify({ email: "dev@example.test", password: "example-password" }, null, 2);
@@ -79,7 +79,7 @@ function advancedBody(draft: RequestDraft): WirePayload | undefined {
   } catch (error) { throw new RequestDraftError("body", error instanceof Error ? error.message : "Invalid request body."); }
 }
 
-/** Builds the execution input. The server resolves variables and validates the final sandbox URL. */
+/** Builds the execution input while preserving the URL spelling for server validation. */
 export function buildRequestDraft(draft: RequestDraft): HttpRequest {
   let address = draft.url;
   try {
@@ -87,10 +87,9 @@ export function buildRequestDraft(draft: RequestDraft): HttpRequest {
     address = applyPathParameters(address, draft.advanced?.path ?? []);
   }
   catch (error) { throw new RequestDraftError("path", error instanceof Error ? error.message : "Invalid path parameters."); }
-  let template: string;
-  try { template = parseRequestTemplate(address).href(); }
+  try { parseRequestTemplate(address); }
   catch { throw new RequestDraftError("url", "Enter a valid absolute API URL or URL template."); }
-  const url = withQueryParameters(template, draft.queries);
+  const url = withQueryParameters(address, draft.queries);
   if (draft.headers.some(({ key, value, enabled }) => enabled !== false && !key.trim() && value)) throw new RequestDraftError("headers", "Each header value needs a name.");
   const headers = new Headers();
   try {
@@ -103,6 +102,7 @@ export function buildRequestDraft(draft: RequestDraft): HttpRequest {
   } catch (error) { throw new RequestDraftError("cookies", error instanceof Error ? error.message : "Invalid request cookies."); }
   const payload = advancedBody(draft);
   const config = { method: draft.method, url, timeoutMs: timeoutValue(draft.timeout), headers: Object.fromEntries(headers),
+    ...(draft.maxRedirects && { maxRedirects: draft.maxRedirects }),
     body: bodyValue(draft), auth: requestAuth(draft.auth), ...(payload && { payload }), ...(cookies?.length && { cookies }) };
   try { bodyContentType(config, new Headers(headers)); }
   catch (error) { throw new RequestDraftError("headers", error instanceof Error ? error.message : "Invalid Content-Type."); }
@@ -114,6 +114,7 @@ export function serializeRequestDraft(draft: RequestDraft) {
   try {
     return savedDraft({ method: draft.method, url: draft.url, timeoutMs: timeoutValue(draft.timeout),
       config: { headers: draft.headers, queries: draft.queries, bodyText: draft.bodyText, auth: draft.auth,
+        ...(draft.maxRedirects !== undefined && { maxRedirects: draft.maxRedirects }),
         ...(draft.advanced && { advanced: filePlaceholders(draft.advanced) }) } });
   } catch (error) {
     if (error instanceof WorkspaceInputError && error.field) throw new RequestDraftError(error.field, error.message);

@@ -2,11 +2,16 @@
 
 import { idOf, nameOf, object, optionalId, savedDraft, WorkspaceInputError } from "@/features/workspace/workspace-data";
 import { workspaceResourceResponse } from "@/features/workspace/workspace-route";
-import { createSavedRequest, deleteSavedRequest, duplicateSavedRequest, getSavedRequest, updateSavedRequest } from "@/services/endpoint.service";
+import { createSavedRequest, deleteSavedRequest, duplicateSavedRequest, getSavedRequest, restoreSavedRequests, updateSavedRequest } from "@/services/endpoint.service";
 
 export async function GET(request: Request) {
   return workspaceResourceResponse(request, async (tx, access) => {
     const params = new URL(request.url).searchParams;
+    if (params.get("lookup") === "tabs") {
+      const ids = params.getAll("requestId");
+      if (!ids.length || ids.length > 50) throw new WorkspaceInputError("Choose up to 50 saved tabs.");
+      return { requests: await restoreSavedRequests(tx, access.id, idOf(params.get("projectId")), [...new Set(ids.map(idOf))]) };
+    }
     const folder = params.get("lookup") === "project" ? undefined : optionalId(params.get("collectionId"));
     return getSavedRequest(tx, access.id, idOf(params.get("projectId")), folder, idOf(params.get("requestId")));
   });

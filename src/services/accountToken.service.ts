@@ -13,6 +13,7 @@ import { hashPassword, verifyPassword } from "@/lib/security/password";
 const details = {
   EMAIL_VERIFICATION: { minutes: 24 * 60, path: "/verify-email/confirm", message: "verify" },
   PASSWORD_RESET: { minutes: 30, path: "/reset-password", message: "reset" },
+  PASSWORD_SETUP: { minutes: 15, path: "/reset-password", message: "setup" },
 } as const;
 const resendCooldownSeconds = 60;
 
@@ -44,10 +45,11 @@ export async function sendAccountLink(userId: string, purpose: AccountTokenPurpo
     if (!(await lockAccount(tx, userId))) return { status: "unnecessary", retryAfter: 0 } as const;
     const user = await tx.user.findUnique({
       where: { id: userId },
-      select: { name: true, email: true, passwordHash: true, emailVerifiedAt: true },
+      select: { name: true, email: true, passwordHash: true, emailVerifiedAt: true, googleSubject: true },
     });
     if (!user || (expectedEmail && user.email !== expectedEmail) ||
-        (purpose === "EMAIL_VERIFICATION" ? user.emailVerifiedAt : !user.passwordHash)) {
+        (purpose === "EMAIL_VERIFICATION" ? user.emailVerifiedAt : purpose === "PASSWORD_SETUP"
+          ? !user.emailVerifiedAt || !user.googleSubject || user.passwordHash !== null : !user.passwordHash)) {
       return { status: "unnecessary", retryAfter: 0 } as const;
     }
     const previous = await tx.accountToken.findUnique({ where: { userId_purpose: { userId, purpose } }, select: { createdAt: true } });
@@ -69,6 +71,7 @@ export async function sendAccountLink(userId: string, purpose: AccountTokenPurpo
 
   // Fragments stay out of HTTP URLs, access logs and ordinary link previews.
   const link = new URL(details[purpose].path, origin);
+  if (purpose === "PASSWORD_SETUP") link.searchParams.set("setup", "1");
   link.hash = new URLSearchParams({ token: issued.token }).toString();
   const delivered = await sendTransactionalEmail(
     { email: issued.email, name: issued.name },
@@ -129,14 +132,17 @@ export async function confirmEmail(tokenHash: string, sessionUserId?: string, pa
   });
 }
 
-export async function replaceForgottenPassword(token: unknown, password: string) {
-  const found = await findLiveToken(token, "PASSWORD_RESET");
-  if (!found) return false;
+export async function replaceForgottenPassword(token: unknown, password: string, setupUserId?: string) {
+  const purpose = setupUserId ? "PASSWORD_SETUP" : "PASSWORD_RESET";
+  const found = await findLiveToken(token, purpose);
+  if (!found || setupUserId && found.userId !== setupUserId) return false;
   const passwordHash = await hashPassword(password);
   return workspaceDb().$transaction(async (tx) => {
-    if (!(await lockAccount(tx, found.userId)) || !(await claimToken(tx, found, "PASSWORD_RESET"))) return false;
+    if (!(await lockAccount(tx, found.userId)) || !(await claimToken(tx, found, purpose))) return false;
     const changed = await tx.user.updateMany({
-      where: { id: found.userId, email: found.email, passwordHash: { not: null } }, data: { passwordHash },
+      where: { id: found.userId, email: found.email, ...(setupUserId
+        ? { passwordHash: null, googleSubject: { not: null }, emailVerifiedAt: { not: null } }
+        : { passwordHash: { not: null } }) }, data: { passwordHash },
     });
     if (!changed.count) return false;
     await tx.accountToken.deleteMany({ where: { userId: found.userId, purpose: "PASSWORD_RESET" } });

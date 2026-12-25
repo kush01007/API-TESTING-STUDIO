@@ -7,7 +7,6 @@ import type { RequestAuth } from "@/engine/types/request.types";
 import { variableNames, type VariableBindings } from "@/engine/chaining/variableResolver";
 import type { TestCase } from "@/engine/types/test.types";
 import { invalid, isObject, resolvePlaygroundRequest, type Validation } from "./playground-server";
-import { SANDBOX_ORIGIN } from "./playground-config";
 import { JSON_TYPES, jsonType, MAX_BOUNDARY_LENGTH, MAX_PLAYGROUND_TESTS, MAX_TEST_CONFIG_BYTES } from "./playground-test-config";
 import { checkPlaygroundAssertions } from "./playground-assertion-server";
 import { playgroundRedactor } from "./playground-output-redaction";
@@ -24,7 +23,7 @@ function isBoundary(value: unknown, forLength: boolean): value is number {
     (!forLength || (Number.isInteger(value) && value >= 0 && value <= MAX_BOUNDARY_LENGTH));
 }
 
-function validateAuthRules(input: unknown, base: RequestAuth | undefined, bindings?: VariableBindings): Validation<AuthTestRules | undefined> {
+function validateAuthRules(input: unknown, base: RequestAuth | undefined, url: string, bindings?: VariableBindings): Validation<AuthTestRules | undefined> {
   if (input === undefined) return { ok: true, value: undefined };
   if (!base || !isObject(input)) return invalid("Configure the valid credentials in Auth before adding authentication tests.");
   const rules: AuthTestRules = {};
@@ -39,7 +38,7 @@ function validateAuthRules(input: unknown, base: RequestAuth | undefined, bindin
     if (entry === undefined) continue;
     const label = variant === "insufficient" ? "Lower-privilege credentials" : `${variant[0].toUpperCase()}${variant.slice(1)} credentials`;
     if (!isObject(entry) || !isHttpStatus(entry.expectedStatus)) return invalid(`${label} need an HTTP status from 100 to 599.`);
-    const auth = resolvePlaygroundRequest({ url: SANDBOX_ORIGIN, method: "GET", auth: entry.credentials }, bindings);
+    const auth = resolvePlaygroundRequest({ url, method: "GET", auth: entry.credentials }, bindings);
     if (!auth.ok) return invalid(`${label} need a supplied credential. ${auth.message}`);
     const authValue = auth.value.auth;
     if (!authValue) return invalid(`${label} need a supplied credential.`);
@@ -64,7 +63,7 @@ export function preparePlaygroundTests(config: unknown, bindings?: VariableBindi
   if (payload?.kind === "binary" || (payload?.kind === "multipart" && payload.parts.some((part) => "file" in part))) {
     return invalid("File content cannot be reused in generated suites. Use Send or standalone response assertions for uploads.");
   }
-  const authRules = validateAuthRules(config.authRules, baseRequest.value.auth, bindings);
+  const authRules = validateAuthRules(config.authRules, baseRequest.value.auth, baseRequest.value.url, bindings);
   if (!authRules.ok) return authRules;
   const { successStatus, fields } = config;
   if (!isHttpStatus(successStatus)) return invalid("Expected successful status must be a whole number from 100 to 599.");

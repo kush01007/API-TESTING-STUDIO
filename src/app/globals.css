@@ -4,55 +4,23 @@
 
 :root {
   color-scheme: light dark;
-  --studio-canvas: light-dark(#f7f8fa, #111317);
-  --studio-sidebar: light-dark(#f0f2f5, #16191e);
-  --studio-panel: light-dark(#fff, #1b1e24);
-  --studio-raised: light-dark(#fff, #22262e);
-  --studio-hover: light-dark(#e9ecf1, #292f39);
-  --studio-editor: light-dark(#fcfcfd, #15181e);
-  --studio-line: light-dark(#e0e4eb, #303640);
-  --studio-control: light-dark(#ccd3de, #414956);
-  --studio-ink: light-dark(#202632, #eef1f6);
-  --studio-secondary: light-dark(#505b6d, #b3bdcb);
-  --studio-muted: light-dark(#606c7e, #9aa7b8);
-  --studio-accent: light-dark(#4b4fbe, #8997fa);
-  --studio-action: light-dark(#4148b0, #535cc1);
-  --studio-accent-hover: light-dark(#383d9a, #4751b0);
-  --studio-accent-ink: light-dark(#3e429e, #b4bdff);
-  --studio-focus: light-dark(#5364c0, #93a3f6);
-  --studio-active: light-dark(#e5e9f3, #293344);
-  --studio-positive: light-dark(#136447, #6ee7b7);
-  --studio-positive-bg: light-dark(#e9f6ee, #203b31);
-  --studio-negative: light-dark(#a52a3c, #fda4af);
-  --studio-negative-bg: light-dark(#fbedef, #3c262e);
-  --studio-danger: light-dark(#a52a3c, #a33d50);
-  --studio-danger-hover: light-dark(#892235, #923044);
-  --studio-warning: light-dark(#85510b, #fcd38a);
-  --studio-warning-bg: light-dark(#fff4df, #3d3323);
-  --studio-info: light-dark(#254da5, #92b8ff);
-  --studio-purple: light-dark(#6e369a, #d7a7ff);
-  --studio-teal: light-dark(#0b696e, #75ddd3);
-}
-
-/* Keep the approved palette shared by authored workbench and account flows. */
-:root:has(.dp-shell, .studio-account-frame) {
-  --studio-canvas: light-dark(#f5f6f8, #181a1e);
-  --studio-sidebar: light-dark(#eef1f4, #202329);
-  --studio-panel: light-dark(#fafbfc, #23262c);
-  --studio-raised: light-dark(#fff, #282e38);
-  --studio-hover: light-dark(#e7ebf0, #292f39);
-  --studio-editor: light-dark(#fff, #191d23);
-  --studio-line: light-dark(#dbe1e8, #303641);
-  --studio-control: light-dark(#cbd4df, #404957);
-  --studio-ink: light-dark(#202938, #ecf0f5);
-  --studio-secondary: light-dark(#475569, #b8c2d0);
-  --studio-muted: light-dark(#566478, #9ca9bb);
+  --studio-canvas: light-dark(#f5f6f8, #141414);
+  --studio-sidebar: light-dark(#eef1f4, #181818);
+  --studio-panel: light-dark(#fafbfc, #1c1c1c);
+  --studio-raised: light-dark(#fff, #222222);
+  --studio-hover: light-dark(#e7ebf0, #252525);
+  --studio-editor: light-dark(#fff, #161616);
+  --studio-line: light-dark(#dbe1e8, #303030);
+  --studio-control: light-dark(#cbd4df, #424242);
+  --studio-ink: light-dark(#202938, #ededed);
+  --studio-secondary: light-dark(#475569, #c3c3c3);
+  --studio-muted: light-dark(#566478, #a6a6a6);
   --studio-accent: #3b82f6;
   --studio-action: #2563eb;
-  --studio-accent-hover: #2563eb;
+  --studio-accent-hover: #1d4ed8;
   --studio-accent-ink: light-dark(#1d4ed8, #60a5fa);
   --studio-focus: light-dark(#2563eb, #60a5fa);
-  --studio-active: light-dark(#e6edf7, #273140);
+  --studio-active: light-dark(#e6edf7, #2b2b2b);
   --studio-positive: light-dark(#08745b, #6eddb4);
   --studio-positive-bg: light-dark(#e4f4ed, #213630);
   --studio-negative: light-dark(#a7324c, #fa9bad);
@@ -62,6 +30,15 @@
   --studio-info: light-dark(#3158a8, #9dbbff);
   --studio-purple: light-dark(#793fa0, #dbadff);
   --studio-teal: light-dark(#166e79, #78d8e1);
+  --studio-input: light-dark(#fff, #161616);
+  --studio-contrast: #fff;
+  --studio-overlay: rgb(0 0 0 / 48%);
+  --studio-shadow: 0 3px 9px rgb(0 0 0 / 15%);
+  --studio-code-rule: light-dark(#e1e5ea, #333);
+  --studio-code-number: light-dark(#687482, #929292);
+  --studio-code-active-line: light-dark(#f7f8fa, #212121);
+  --studio-chart-grid: light-dark(#dfe3e8, #353535);
+  --studio-chart-cursor: light-dark(#929ba8, #828282);
 }
 
 :root[data-theme="light"] { color-scheme: light; }
@@ -99,6 +76,22 @@
 }
 
 body { @apply bg-background font-sans text-[13px] text-foreground; }
+@media (prefers-reduced-motion: no-preference) {
+  :where(button, summary, [role="tab"], [role="menuitem"], .studio-control) {
+    transition: color 150ms, border-color 150ms, background-color 150ms;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; scroll-behavior: auto !important; }
+}
+:where(button, summary, [role="tab"], [role="menuitem"], [role="separator"], nav, [draggable="true"], .dp-pane-toolbar, .dp-page-heading, .dp-explorer-foot) {
+  user-select: none;
+}
+:where(input, textarea, [contenteditable="true"], .cm-content, pre, code) { user-select: text; }
+:where(summary, button:enabled, select:enabled, input[type="checkbox"]:enabled, input[type="radio"]:enabled) { cursor: pointer; }
+:where(button:disabled, [aria-disabled="true"]) { cursor: not-allowed; }
+[draggable="true"]:enabled { cursor: grab; }
+[draggable="true"]:active { cursor: grabbing; }
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 1px solid var(--studio-focus);
   outline-offset: -1px;
@@ -117,7 +110,8 @@ input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
 
 @layer components {
   .studio-control {
-    @apply min-h-8 min-w-0 rounded-md border border-control bg-panel px-2.5 py-1 text-[13px] text-foreground placeholder:text-muted disabled:opacity-60;
+    @apply min-h-8 min-w-0 rounded-md border border-control px-2.5 py-1 text-[13px] text-foreground placeholder:text-muted disabled:opacity-60;
+    background-color: var(--studio-input);
   }
   .studio-button, .studio-primary, .studio-quiet, .studio-outline, .studio-danger {
     @apply inline-flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2.5 py-1 text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50;
@@ -142,7 +136,7 @@ input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
   .studio-section-title { @apply text-sm font-semibold; }
   .studio-nav-item { @apply flex min-h-8 min-w-0 cursor-pointer items-center gap-2 rounded-md px-2.5 text-left font-medium text-secondary transition-colors duration-150 motion-reduce:transition-none hover:bg-hover hover:text-foreground aria-[current=page]:bg-active aria-[current=page]:text-accent-ink; }
   .studio-code {
-    @apply max-h-112 min-w-0 overflow-auto overscroll-contain rounded-md border border-line bg-editor p-3 font-mono text-[13px] leading-[1.65] whitespace-pre;
+    @apply max-h-112 min-w-0 overflow-auto rounded-md border border-line bg-editor p-3 font-mono text-[13px] leading-[1.65] whitespace-pre;
   }
 }
 

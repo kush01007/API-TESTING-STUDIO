@@ -14,7 +14,7 @@ function requestScope(workspaceId: string, projectId: string, collectionId: stri
     project: { id: projectId, workspaceId }, ...(collectionId ? { collection: collectionScope(workspaceId, projectId, collectionId) } : {}) };
 }
 
-function requestData(name: string, draft?: SavedDraft) {
+export function requestData(name: string, draft?: SavedDraft) {
   return draft ? { name, ...savedDraft(draft) } : { name, method: null, url: null, timeoutMs: null, config: Prisma.DbNull };
 }
 
@@ -31,9 +31,19 @@ export async function getSavedRequest(tx: WorkspaceTransaction, workspaceId: str
     }
     throw error;
   }
+  return savedDocument(row);
+}
+
+function savedDocument(row: { id: string; name: string; collectionId: string | null; method: string | null; updatedAt: Date }): SavedRequest {
   const incomplete = row.method === null;
   return { ...(incomplete ? { method: null, url: null, timeoutMs: null, config: null } : savedDraft(row)),
     id: row.id, name: row.name, collectionId: row.collectionId, revision: row.updatedAt.toISOString(), incomplete };
+}
+
+export async function restoreSavedRequests(tx: WorkspaceTransaction, workspaceId: string, projectId: string, ids: string[]) {
+  const rows = await tx.savedRequest.findMany({ where: { projectId, project: { workspaceId }, id: { in: ids } } });
+  const documents = new Map(rows.map((row) => [row.id, savedDocument(row)]));
+  return ids.flatMap((id) => documents.get(id) ?? []);
 }
 
 export async function createSavedRequest(tx: WorkspaceTransaction, access: WorkspaceAccess, projectId: string, collectionId: string | null, name: string,
@@ -65,6 +75,9 @@ export async function updateSavedRequest(tx: WorkspaceTransaction, access: Works
     // The legacy structured body and authored body text are two representations of the same field.
     if ("body" in patch && !("bodyText" in patch)) delete config.bodyText;
     fields = savedDraft({ method: previous.method ?? "GET", url: previous.url ?? "", timeoutMs: previous.timeoutMs, ...draft, config });
+    // Source provenance belongs to the imported request, regardless of subsequent editor changes.
+    const discovery = previous.config && object(previous.config).discovery;
+    if (discovery && fields.config) Object.assign(fields.config, { discovery });
   }
   const request = await tx.savedRequest.update({
     where: { ...where, updatedAt }, data: { ...fields, ...(name !== undefined ? { name } : {}), updatedAt: new Date(Math.max(Date.now(), updatedAt.getTime() + 1)) },

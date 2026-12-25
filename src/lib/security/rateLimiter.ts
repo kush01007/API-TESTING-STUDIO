@@ -10,6 +10,18 @@ type Window = { expires: number; total: number; accounts: Map<string, number>; a
 // Preserve local counters across Next.js development reloads. A distributed deployment needs a shared limiter.
 const state = globalThis as typeof globalThis & { studioAuthLimit?: Window };
 
+const importState = globalThis as typeof globalThis & { studioImportLimit?: { expires: number; users: Map<string, number> } };
+
+export function reserveImportAttempt(userId: string, now = Date.now()) {
+  const previous = importState.studioImportLimit;
+  const window = previous && previous.expires > now ? previous
+    : (importState.studioImportLimit = { expires: now + 60_000, users: new Map() });
+  const count = window.users.get(userId) ?? 0;
+  if (count >= 30 || (!count && window.users.size >= 2000)) return { allowed: false, retryAfter: Math.ceil((window.expires - now) / 1000) };
+  window.users.set(userId, count + 1);
+  return { allowed: true, retryAfter: 0 };
+}
+
 export function reserveAuthAttempt(action: Action, email: string, now = Date.now()) {
   const previous = state.studioAuthLimit;
   const window = previous && previous.expires > now

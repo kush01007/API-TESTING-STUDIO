@@ -1,4 +1,4 @@
-/** Purpose: Authenticates redacted sandbox snapshots before they may be stored as durable evidence. */
+/** Purpose: Authenticates redacted API snapshots before they may be stored as durable evidence. */
 
 import "server-only";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -9,15 +9,20 @@ import { environmentHeader, environmentRevisionHeader } from "@/features/workspa
 const slot = Symbol.for("studio.regression-receipt-key");
 const shared = globalThis as typeof globalThis & { [slot]?: Buffer };
 const secret = shared[slot] ??= randomBytes(32);
-const mac = (value: unknown) => createHmac("sha256", secret).update(JSON.stringify(value)).digest("hex");
+function mac(value: unknown) {
+  // A capture and its comparison can reach different workers.
+  const material = process.env.STUDIO_ENVIRONMENT_KEY || process.env.DATABASE_URL;
+  const key = material ? createHmac("sha256", material).update("studio-regression-receipt-v1").digest() : secret;
+  return createHmac("sha256", key).update(JSON.stringify(value)).digest("hex");
+}
 const lifetime = 60 * 60 * 1000;
 
 export function executionFingerprint(request: Request, resolved: HttpRequest) {
-  // A digest can be compared after restart. Only the short-lived receipt uses the in-process key.
-  const { url, method, body, headers, auth, timeoutMs, payload, cookies } = resolved;
+  // Durable fingerprints and short-lived receipts use separate signing contexts.
+  const { url, method, body, headers, auth, timeoutMs, payload, cookies, maxRedirects } = resolved;
   return createHmac("sha256", process.env.STUDIO_ENVIRONMENT_KEY || process.env.DATABASE_URL || secret)
     .update(JSON.stringify([url, method, body, headers, auth, timeoutMs, request.headers.get(environmentHeader), request.headers.get(environmentRevisionHeader),
-      ...(payload || cookies?.length ? [payload, cookies] : [])])).digest("hex");
+      ...(payload || cookies?.length ? [payload, cookies] : []), ...(maxRedirects ? [{ maxRedirects }] : [])])).digest("hex");
 }
 
 export function signSnapshot(user: string, workspace: string, fingerprint: string, snapshot: HttpResponse) {

@@ -105,8 +105,8 @@ export function RequestPanels({ tab, update, issue, split, setSplit, layout, set
 }) {
   return <div className="dp-split" data-layout={layout} style={{ "--dp-split": `${split}%` } as CSSProperties}>
     <RequestPanel tab={tab} update={update} issue={issue} layout={layout} setLayout={setLayout} readonly={readonly} selectRequest={selectRequest} />
-    {layout === "split" && <Divider axis="y" label="Resize request and response panels" value={split} min={20} max={75} onChange={setSplit} reset={() => setSplit(44)} />}
-    <ResponsePanel result={tab.reply?.result ?? null} tab={tab.responseSection ?? "body"} setTab={selectResponse}
+    {layout === "split" && <Divider axis="y" label="Resize request and response panels" value={split} min={20} max={75} onChange={setSplit} reset={() => setSplit(45)} />}
+    <ResponsePanel headingId="dp-response-heading" result={tab.reply?.result ?? null} tab={tab.responseSection ?? "body"} setTab={selectResponse}
       pretty={tab.responsePretty ?? true} setPretty={setResponsePretty} busy={busy} canSend={canSend}
       stale={stale} openUtility={openUtility} actions={panelActions("response", layout, setLayout)}
       search={tab.responseSearch ?? ""} setSearch={setResponseSearch} validation={issue?.message} />

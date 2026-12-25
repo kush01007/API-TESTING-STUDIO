@@ -1,6 +1,6 @@
 /** Purpose: Presents the active request, scoped environment and real execution controls. */
 
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Braces, Check, CircleAlert, LoaderCircle, Pencil, Save, Send, ShieldAlert } from "lucide-react";
 import { Button, Dropdown, MethodSelect } from "@/features/playground/workspace-controls";
 import { RequestTimeoutDialog } from "@/features/playground/request-timeout-dialog";
@@ -10,16 +10,20 @@ import { EnvironmentUrlPreview } from "@/features/workspace/environment-panel";
 import type { WorkspaceSection } from "@/features/workspace/workspace-location";
 import type { RequestTool } from "./request-tools";
 import { ActionMenu } from "./action-menu";
+import type { AssistantAttachment } from "@/ai/assistant-data";
+import { useAssistantEntry } from "./assistant-entry";
+import { ScheduleEntryContext } from "./schedule-entry";
+import { MonitorEntryContext } from "./monitor-entry";
 import { ActionButton, InlineName, type NameEditor } from "./controls";
 import { RequestPanels, type EditorIssue, type PanelLayout } from "./request-panels";
 import { RequestInspector } from "./request-inspector";
 import type { UtilityTab } from "./request-utility";
 import { currentSaveFailure, isDirty, type RequestSection, type RequestTab, type ResponseSection } from "./request-tabs";
 
-export function RequestEditor({ tab, workspaceId, development, issue: editorIssue, update, naming, rename, save, saveAll, saveAllReason, send, cancel, busy, saving, readOnly, writeInProgress, canEdit, environments,
-  stale, split, setSplit, layout, setLayout, view, navigate, addToChain, selectRequest, selectResponse, setResponsePretty, setResponseSearch, setUtility }: {
+export function RequestEditor({ tab, workspaceId, executionAvailable, redirectLimit, issue: editorIssue, update, naming, rename, save, saveAll, saveAllReason, send, cancel, busy, saving, readOnly, writeInProgress, canEdit, environments,
+  stale, split, setSplit, layout, setLayout, view, navigate, addToChain, generateAi, assistantAttachments, selectRequest, selectResponse, setResponsePretty, setResponseSearch, setUtility }: {
   tab: RequestTab; issue?: EditorIssue; update: (patch: Partial<RequestDraft>) => void; naming: NameEditor | null;
-  workspaceId?: string; development: boolean;
+  workspaceId?: string; executionAvailable: boolean; redirectLimit: number;
   rename: () => void; save: (copy?: boolean) => void; saveAll: () => void; saveAllReason?: string; send: () => void; cancel: () => void;
   busy: boolean; saving: boolean; readOnly: boolean; writeInProgress: boolean; canEdit: boolean;
   environments: ReturnType<typeof useProjectEnvironments>; stale: boolean; split: number; setSplit: (value: number) => void;
@@ -27,9 +31,14 @@ export function RequestEditor({ tab, workspaceId, development, issue: editorIssu
   setResponsePretty: (pretty: boolean) => void;
   setResponseSearch: (search: string) => void;
   layout: PanelLayout; setLayout: (value: PanelLayout) => void; view: RequestTool;
-  navigate: (section: WorkspaceSection) => void; addToChain: () => void;
+  navigate: (section: WorkspaceSection | "assertions") => void; addToChain: () => void;
+  generateAi?: () => void;
+  assistantAttachments: () => AssistantAttachment[];
   setUtility: (tab: UtilityTab | null) => void;
 }) {
+  const openAssistant = useAssistantEntry();
+  const schedule = useContext(ScheduleEntryContext);
+  const monitor = useContext(MonitorEntryContext);
   const [timeoutOpen, setTimeoutOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const { draft } = tab;
@@ -45,7 +54,7 @@ export function RequestEditor({ tab, workspaceId, development, issue: editorIssu
   const hiddenFieldIssue = fieldInPanel && (view !== "request" || layout === "request-collapsed" || layout === "response-max" || selectedSection !== field || (field === "body" && (draft.method === "GET" || draft.method === "HEAD")));
   const roleReason = canEdit ? undefined : "An editor role is required.";
   const sendReason = roleReason ?? (readOnly ? "Wait for the workspace change to finish." : busy ? "A request is in progress in this tab."
-    : !environments.runnable ? "Wait for the environment to load or retry loading it." : undefined);
+    : !executionAvailable ? "API execution is unavailable for this workspace." : !environments.runnable ? "Wait for the environment to load or retry loading it." : undefined);
   return <div className="dp-active-editor" data-request-tool={view} role="tabpanel" id="dp-active-request" aria-labelledby={`dp-request-tab-${tab.id}`}>
     <header className="dp-request-header">
       <div className="dp-context">
@@ -78,15 +87,22 @@ export function RequestEditor({ tab, workspaceId, development, issue: editorIssu
             <span className="sr-only">{saveLabel}</span>
           </span>
           <ActionMenu label="Request options" actions={[
-            { label: "Inspect resolved request", disabled: !development || !canEdit || !environments.runnable,
-              reason: !development ? "Request preparation is available in the local sandbox." : !canEdit ? "An editor role is required." : undefined,
+            { label: "Inspect resolved request", disabled: !executionAvailable || !canEdit || !environments.runnable,
+              reason: !executionAvailable ? "API execution is unavailable for this workspace." : !canEdit ? "An editor role is required." : undefined,
               run: () => setInspectorOpen(true) },
             ...(canEdit ? [{ label: "Rename request", disabled: writeInProgress || Boolean(naming), reason: writeInProgress ? "A workspace change is already in progress."
               : naming ? "Confirm the current request name first." : undefined, run: rename }] : []),
             ...(tab.savedId && canEdit ? [{ label: "Save as", disabled: writeInProgress || Boolean(naming), run: () => save(true) }] : []),
             ...(canEdit ? [{ label: "Save All", shortcut: "Control+Shift+S", separator: Boolean(tab.savedId), disabled: Boolean(saveAllReason), reason: saveAllReason, run: saveAll },
-              { label: "Request timeout", disabled: readOnly, run: () => setTimeoutOpen(true) }] : []),
+              { label: redirectLimit ? "Request settings" : "Request timeout", disabled: readOnly, run: () => setTimeoutOpen(true) }] : []),
             ...(canEdit ? [{ label: "Add to Chain", disabled: writeInProgress, run: addToChain }] : []),
+            ...(schedule && tab.savedId ? [{ label: "Schedule saved request", run: () => schedule({ kind: "requests", id: tab.savedId!, name: tab.name }) }] : []),
+            ...(monitor && tab.savedId ? [{ label: "Monitor this API", run: () => monitor({ id: tab.savedId!, name: tab.name }) }] : []),
+            ...(openAssistant ? [
+              { label: "Improve request", separator: true, run: () => openAssistant({ prompt: "Review this request and propose improvements to its configuration.", attachments: assistantAttachments().filter(({ kind }) => kind === "draft") }) },
+              { label: "Generate tests", run: () => openAssistant({ prompt: "Suggest positive, negative and boundary test cases for this request. Explain the assumptions.", attachments: assistantAttachments() }) },
+            ] : []),
+            ...(canEdit && generateAi ? [{ label: "Generate tests with AI", disabled: writeInProgress, run: generateAi }] : []),
             { label: "Manage environments", run: () => navigate("environments") },
           ]} />
         </div>
@@ -115,7 +131,7 @@ export function RequestEditor({ tab, workspaceId, development, issue: editorIssu
       </span>}
     </header>
     <nav className="dp-editor-nav" aria-label="Request tools">
-      {([["request", "Request"], ["tests", "Tests"], ["regression", "Regression"]] as const).map(([id, label]) =>
+      {([["request", "Request"], ["assertions", "Assertions"], ["tests", "Tests"], ["regression", "Regression"]] as const).map(([id, label]) =>
         <button key={id} type="button" aria-current={view === id ? "page" : undefined} onClick={() => navigate(id)}>{label}</button>)}
     </nav>
     {tab.reply && (view !== "request" || layout === "request-max" || layout === "response-collapsed") && <div className="dp-result-notice">
@@ -127,8 +143,8 @@ export function RequestEditor({ tab, workspaceId, development, issue: editorIssu
         busy={busy} canSend={!sendReason} stale={stale} readonly={readonly} selectRequest={selectRequest} selectResponse={selectResponse}
         setResponsePretty={setResponsePretty} setResponseSearch={setResponseSearch} openUtility={setUtility} />
     </div>
-    {timeoutOpen && <RequestTimeoutDialog timeout={draft.timeout} onClose={() => setTimeoutOpen(false)}
-      onSave={(timeout) => { update({ timeout }); setTimeoutOpen(false); }} />}
+    {timeoutOpen && <RequestTimeoutDialog timeout={draft.timeout} maxRedirects={draft.maxRedirects} redirectLimit={redirectLimit} onClose={() => setTimeoutOpen(false)}
+      onSave={(timeout, maxRedirects) => { update({ timeout, ...(maxRedirects !== undefined && { maxRedirects }) }); setTimeoutOpen(false); }} />}
     {inspectorOpen && <RequestInspector draft={draft} workspaceId={workspaceId}
       environment={environments.active && { projectId: tab.projectId, environmentId: environments.active.id, revision: environments.active.updatedAt }}
       close={() => setInspectorOpen(false)} />}

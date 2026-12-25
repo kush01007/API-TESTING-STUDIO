@@ -26,14 +26,14 @@ export function AccountFrame({ title, description, children, icon, wide = false,
       <ThemePicker />
     </header>
     {split ? <main className="grid min-w-0 flex-1 lg:grid-cols-[minmax(0,55fr)_minmax(0,45fr)]">
-      <aside aria-label="About API Testing Studio" className="hidden min-w-0 items-center justify-center border-r border-line bg-sidebar px-10 py-10 lg:flex xl:px-14">
+      <aside aria-label="About API Testing Studio" className="hidden min-w-0 items-center justify-center border-r border-line bg-sidebar px-10 py-6 lg:flex xl:px-14">
         <div className="w-full min-w-0 max-w-lg">
-          <h2 className="text-[2rem] leading-[1.13] font-semibold tracking-tight">Build APIs.<br />Test with confidence.</h2>
-          <p className="mt-3 max-w-md text-sm leading-relaxed text-secondary">Send requests, validate responses, and run repeatable API tests from one workspace.</p>
+          <h2 className="text-2xl leading-tight font-semibold tracking-tight">API requests and tests</h2>
+          <p className="mt-2 max-w-md text-sm leading-relaxed text-secondary">Inspect responses, validate assertions and rerun saved tests.</p>
           <AccountWorkspacePreview />
         </div>
       </aside>
-      <section className="flex min-w-0 justify-center px-5 py-10 sm:px-8 sm:py-12 lg:items-center">
+      <section className="flex min-w-0 justify-center px-5 py-6 sm:px-8 lg:items-center">
         <div className="w-full min-w-0 max-w-sm">
           {heading}
           {children}

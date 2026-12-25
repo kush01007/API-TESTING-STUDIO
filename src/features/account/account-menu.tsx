@@ -50,7 +50,7 @@ export function AccountMenu({ user, beforeLeave, openSettings, workbench }: {
     actions={[
       { label: "Account settings", run: openSettings },
       { label: "Workspace settings", run: workbench.openWorkspaceSettings },
-      { label: "Create team workspace", run: workbench.createWorkspace },
+      { label: "Create workspace", run: workbench.createWorkspace },
       { label: pending ? "Signing out…" : "Sign out", separator: true, disabled: pending, run: logout },
     ]} />;
 

@@ -24,7 +24,7 @@ export async function workspaceEntry(searchParams: Promise<WorkspaceSearchParams
   const active = selected ?? workspaces?.find((workspace) => workspace.type === "PERSONAL");
   const invalidScope = Boolean(params.workspace && !selected);
   let initialRequest: { projectId: string; collectionId: string; requestId: string } | undefined;
-  if (!invalidScope && active && ["request", "tests", "regression"].includes(workspaceSection(params.view))) {
+  if (!invalidScope && active && (params.view === "assertions" || ["request", "tests", "regression"].includes(workspaceSection(params.view)))) {
     try { initialRequest = { projectId: idOf(params.project), collectionId: idOf(params.folder), requestId: idOf(params.request) }; }
     catch { /* Incomplete or invalid resource links leave the project selected. */ }
   }
@@ -35,7 +35,7 @@ export async function workspaceEntry(searchParams: Promise<WorkspaceSearchParams
     initialWorkspaces: workspaces ?? [],
     initialWorkspace: active,
     initialProjectId: !invalidScope && typeof params.project === "string" ? params.project : undefined,
-    initialSection: !invalidScope && (params.view !== "settings" || active?.type === "TEAM") ? workspaceSection(params.view) : "projects" as const,
+    initialSection: !invalidScope && (params.view !== "settings" || active?.type === "TEAM" || workbench) ? workspaceSection(params.view) : "projects" as const,
     initialError: !workspaces ? "Could not load your workspaces." : invalidScope ? "The requested workspace is unavailable." : "",
   };
 }

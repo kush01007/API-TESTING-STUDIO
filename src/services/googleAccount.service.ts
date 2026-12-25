@@ -1,4 +1,4 @@
-/** Purpose: Resolves provider subjects to accounts and allows password-confirmed Google linking. */
+/** Purpose: Resolves Google subjects and records verified links without merging Studio accounts. */
 
 import "server-only";
 import { accountIdentity, newSession } from "@/lib/auth";
@@ -16,14 +16,28 @@ export async function loginWithGoogle(identity: GoogleIdentity, previousToken?: 
         where: { googleSubject: identity.subject }, select: { ...accountIdentity, emailVerifiedAt: true },
       });
       if (!user) {
-        // A password account always requires explicit linking, even when both emails are verified.
-        if (await tx.user.findUnique({ where: { email: identity.email }, select: { id: true } })) return null;
-        user = await tx.user.create({
-          data: { email: identity.email, name: identity.name, googleSubject: identity.subject,
-            emailVerifiedAt: identity.verified ? new Date() : null },
-          select: { ...accountIdentity, emailVerifiedAt: true },
-        });
-        await provisionPersonalWorkspace(tx, user.id);
+        const matched = await tx.user.findUnique({ where: { email: identity.email },
+          select: { ...accountIdentity, emailVerifiedAt: true, googleSubject: true } });
+        if (matched) {
+          if (!identity.verified || !matched.emailVerifiedAt || matched.googleSubject && matched.googleSubject !== identity.subject ||
+              !(await lockAccount(tx, matched.id))) return null;
+          const linked = await tx.user.updateMany({ where: { id: matched.id, email: identity.email,
+            emailVerifiedAt: { not: null }, passwordHash: { not: null }, googleSubject: null }, data: { googleSubject: identity.subject } });
+          if (linked.count === 1) {
+            await tx.googleLinkEvent.create({ data: { userId: matched.id, method: "automatic" } });
+          } else if (!await tx.user.findUnique({ where: { id: matched.id, googleSubject: identity.subject }, select: { id: true } })) {
+            // A concurrent callback may already have linked this exact identity.
+            return null;
+          }
+          user = matched;
+        } else {
+          user = await tx.user.create({
+            data: { email: identity.email, name: identity.name, googleSubject: identity.subject,
+              emailVerifiedAt: identity.verified ? new Date() : null },
+            select: { ...accountIdentity, emailVerifiedAt: true },
+          });
+          await provisionPersonalWorkspace(tx, user.id);
+        }
       } else {
         if (!(await lockAccount(tx, user.id))) return null;
         if (!user.emailVerifiedAt && user.email === identity.email && identity.verified) {
@@ -48,7 +62,6 @@ export async function canLinkGoogle(userId: string, password: string) {
 }
 
 export async function linkGoogleAccount(userId: string, sessionHash: string, identity: GoogleIdentity) {
-  if (!identity.verified) return false;
   try {
     return await workspaceDb().$transaction(async (tx) => {
       if (!(await lockAccount(tx, userId))) return false;
@@ -60,7 +73,9 @@ export async function linkGoogleAccount(userId: string, sessionHash: string, ide
         where: { id: userId, email: identity.email, emailVerifiedAt: { not: null }, passwordHash: { not: null }, googleSubject: null },
         data: { googleSubject: identity.subject },
       });
-      return linked.count === 1;
+      if (linked.count !== 1) return false;
+      await tx.googleLinkEvent.create({ data: { userId, method: "password" } });
+      return true;
     });
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "P2002") return false;

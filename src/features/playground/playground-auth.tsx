@@ -5,14 +5,14 @@
 import type { AuthTestRules } from "@/engine/generator/testGenerator";
 import type { RequestAuth } from "@/engine/types/request.types";
 import { Dropdown, SecretInput } from "./workspace-controls";
+import { emptyAuth, type AuthDraft } from "./request-draft-values";
+export { emptyAuth, requestAuth, type AuthDraft } from "./request-draft-values";
 
 type CredentialDraft = { username: string; value: string };
-export type AuthDraft = CredentialDraft & { type: "none" | RequestAuth["type"]; location: "header" | "query"; name: string };
 type Scenario = "invalid" | "expired" | "insufficient";
 type ScenarioDraft = CredentialDraft & { status: string };
 export type AuthTestsDraft = { missing: string } & Record<Scenario, ScenarioDraft>;
 
-export const emptyAuth: AuthDraft = { type: "none", location: "header", name: "", username: "", value: "" };
 const emptyScenario: ScenarioDraft = { username: "", value: "", status: "" };
 export const emptyAuthTests: AuthTestsDraft = { missing: "", invalid: emptyScenario, expired: emptyScenario, insufficient: emptyScenario };
 
@@ -25,14 +25,6 @@ const schemes = [
   { value: "basic", label: "Basic Auth" }, { value: "api-key", label: "API Key" },
 ] as const;
 const keyLocations = [{ value: "header", label: "Header" }, { value: "query", label: "Query parameter" }] as const;
-
-export function requestAuth(draft: AuthDraft): RequestAuth | undefined {
-  switch (draft.type) {
-    case "bearer": return { type: "bearer", token: draft.value };
-    case "basic": return { type: "basic", username: draft.username, password: draft.value };
-    case "api-key": return { type: "api-key", location: draft.location, name: draft.name, value: draft.value };
-  }
-}
 
 export function authTestRules(auth: RequestAuth | undefined, draft: AuthTestsDraft): AuthTestRules | undefined {
   if (!auth) return undefined;

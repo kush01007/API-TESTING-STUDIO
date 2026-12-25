@@ -1,7 +1,7 @@
 /** Purpose: Defines and validates the browser-safe representation of a saved request. */
 
 import type { JsonValue, RequestAuth } from "@/engine/types/request.types";
-import { DEFAULT_TIMEOUT_MS, HTTP_METHODS, MAX_TIMEOUT_MS } from "@/features/playground/playground-config";
+import { DEFAULT_TIMEOUT_MS, HTTP_METHODS, MAX_REQUEST_REDIRECTS, MAX_TIMEOUT_MS } from "@/features/playground/playground-config";
 import { safeCredentialReference } from "./request-template";
 import { scanAuthoredJson } from "./authored-json";
 import { bodyModes, type AdvancedDraft } from "./advanced-draft";
@@ -10,13 +10,13 @@ import { cookiePairs, mapCredentialText } from "@/features/playground/credential
 export type RequestMethod = (typeof HTTP_METHODS)[number];
 export type RequestRow = { key: string; value: string; enabled?: boolean };
 export type SavedAuth = ({ type: "none" | "basic" | "bearer" } | Pick<Extract<RequestAuth, { type: "api-key" }>, "type" | "location" | "name">) & { username?: string; value?: string };
-export type SavedConfig = { headers: RequestRow[]; queries: RequestRow[]; auth: SavedAuth; body?: JsonValue; bodyText?: string; needsSecrets: boolean; advanced?: AdvancedDraft };
+export type SavedConfig = { headers: RequestRow[]; queries: RequestRow[]; auth: SavedAuth; body?: JsonValue; bodyText?: string; needsSecrets: boolean; advanced?: AdvancedDraft; maxRedirects?: number };
 export type SavedDraft = { method: RequestMethod; url: string; timeoutMs: number; config: SavedConfig };
-export type RequestSummary = { id: string; name: string; method: RequestMethod | null; incomplete?: boolean; pending?: boolean };
+export type RequestSummary = { id: string; name: string; method: RequestMethod | null; incomplete?: boolean; pending?: boolean; importOrder?: number };
 export type SavedRequest = { id: string; name: string; collectionId: string | null; revision: string; method: RequestMethod | null;
   url: string | null; timeoutMs: number | null; config: SavedConfig | null; incomplete?: boolean };
-export type CollectionSummary = { id: string; name: string; parentCollectionId: string | null; children: CollectionSummary[]; requests: RequestSummary[]; pending?: boolean };
-export type ProjectSummary = { id: string; name: string; description: string; requests: RequestSummary[]; collections: CollectionSummary[] };
+export type CollectionSummary = { id: string; name: string; parentCollectionId: string | null; children: CollectionSummary[]; requests: RequestSummary[]; pending?: boolean; importOrder?: number };
+export type ProjectSummary = { id: string; name: string; description: string; requests: RequestSummary[]; collections: CollectionSummary[]; pending?: boolean };
 export const WORKSPACE_BODY_LIMIT = 64 * 1024;
 
 export type DraftField = "url" | "params" | "path" | "cookies" | "headers" | "body" | "auth" | "timeout";
@@ -131,6 +131,10 @@ export function savedDraft(value: unknown): SavedDraft {
     throw new WorkspaceInputError(`Timeout must be a whole number from 1 to ${MAX_TIMEOUT_MS} ms.`, "timeout");
   }
   const config = object(input.config);
+  const { maxRedirects } = config;
+  if (maxRedirects !== undefined && (typeof maxRedirects !== "number" || !Number.isInteger(maxRedirects) || maxRedirects < 0 || maxRedirects > MAX_REQUEST_REDIRECTS)) {
+    throw new WorkspaceInputError(`Use between 0 and ${MAX_REQUEST_REDIRECTS} redirects.`);
+  }
   const headers = rowsOf(config.headers, "headers");
   const queries = rowsOf(config.queries, "queries");
   const advancedInput = config.advanced === undefined ? undefined : object(config.advanced);
@@ -269,6 +273,7 @@ export function savedDraft(value: unknown): SavedDraft {
       ...(advancedInput.binary !== undefined && { binary: {} }) };
   }
   const result = { method, url, timeoutMs, config: { headers: safeHeaders, queries: safeQueries, auth, needsSecrets,
+    ...(maxRedirects !== undefined && { maxRedirects }),
     ...(advanced && { advanced }), ...(safeBodyText !== undefined ? { bodyText: safeBodyText } : body === undefined ? {} : { body }) } };
   if (new TextEncoder().encode(JSON.stringify(result)).length > WORKSPACE_BODY_LIMIT - 1024) throw new WorkspaceInputError("The saved request is too large.");
   return result;
@@ -281,6 +286,7 @@ export function editorValues(draft: SavedDraft) {
     queries: draft.config.queries.map((row, id) => ({ ...row, id })),
     bodyText: draft.config.bodyText ?? (draft.config.body === undefined ? "" : JSON.stringify(draft.config.body, null, 2)),
     ...(draft.config.advanced && { advanced: draft.config.advanced }),
+    ...(draft.config.maxRedirects !== undefined && { maxRedirects: draft.config.maxRedirects }),
     auth: { username: "", value: "", name: "", location: "header" as const, ...draft.config.auth },
   };
 }

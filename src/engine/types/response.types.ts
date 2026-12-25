@@ -19,11 +19,16 @@ export type RequestInspection = {
 export type ResponseCapture = {
   mediaType: string;
   bytes: number;
+  wireBytes?: number;
   complete: boolean;
   binary: boolean;
   withheld?: boolean;
   raster?: "sandbox-pixel";
 };
+
+export type RedirectHop = { status: number; from: string; to: string | null; followed: boolean; reason?: string };
+export type TransportFailure = "invalid-url" | "blocked-destination" | "unavailable" | "dns-failure" |
+  "connection-failure" | "tls-failure" | "request-limit" | "response-limit" | "rate-limit";
 
 export interface HttpResponse {
   kind: "response";
@@ -37,6 +42,7 @@ export interface HttpResponse {
   capture?: ResponseCapture;
   cookies?: { name: string; attributes: string[] }[];
   executed?: RequestInspection;
+  redirects?: RedirectHop[];
 }
 
 export type RequestExecutionResult =
@@ -46,5 +52,6 @@ export type RequestExecutionResult =
       message: string;
       durationMs: number;
       requestBytes?: number;
+      failure?: TransportFailure;
       executed?: RequestInspection;
     };

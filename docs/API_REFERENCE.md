@@ -1,18 +1,42 @@
 # AI API Testing Studio — API Reference
 
-> The local Playground routes below are implemented. The endpoints under [Planned Endpoints](#planned-endpoints) describe future work.
+`POST /api/workspace/source` accepts `archive`, `analyze` and `save` actions for an authorized project. `POST /api/workspace/source/github` handles connection and repository selection. The GitHub callback uses GET on that path. Source operations require verified workspace edit access. [Source discovery and setup](SOURCE_DISCOVERY.md)
+
+The authenticated `GET /api/workspace/notifications` endpoint returns the current member’s workspace inbox. Use `count`, `recent`, `unread`, `q`, `kind`, `severity` and `page` for history, or `settings=1` for preferences and Owner controls. `POST` accepts `read`, `unread`, `readAll`, `preferences` and Owner-only rule, channel and delivery actions. Both methods require the workspace header. [Notifications](NOTIFICATIONS_AND_AI_PROVIDERS.md)
+
+> The Workbench execution routes below are implemented. The endpoints under [Planned Endpoints](#planned-endpoints) describe future work.
 
 ---
 
 ## Overview
 
+### Workbench AI and cURL
+
+`GET /api/workspace/ai` returns workspace AI settings and usage without keys. Owners can discover supported models with `?models=1`. `?project=<UUID>` returns the authorized project's saved requests, suites, folders and recoverable drafts. Use `POST /api/workspace/ai` with `action` set to `settings`, `connection`, `generate`, `draft`, `suite`, or `requests`. After user approval, submit the project response’s `settings.policy` followed by `:tests:<source>` as `consent`. A changed policy or source requires renewed approval. Suite and draft updates use revisions and require explicit review.
+
+`POST /api/workspace/import-curl` accepts `action: "preview"` for bounded command text or `action: "save"` for an edited native draft and destination. Both APIs enforce the normal same-origin Workspace session and role rules. [AI test generation and cURL](AI_TEST_GENERATION.md)
+
+`GET /api/workspace/assistant?project=<id>` lists the signed-in editor’s conversations. Pass `id` for one conversation, `q` to search titles, `cursor` for older results, `models=1` for configured compatible models, `catalog=1` for attachment choices, or `cases=<suite-id>` for a suite’s cases. `POST /api/workspace/assistant` takes `projectId`, an `action` and the conversation ID and version when relevant. `send` requires an operation ID and the approved `settings.policy` followed by `:chat` or `:chat:context` for attachments. It returns NDJSON `progress`, `preview`, `result` or `error` events. `stop` takes the active operation ID. `apply` and `review-tests` require explicit confirmation and revalidate referenced resources and edited content. [Assistant usage and deployment](AI_TESTING_ASSISTANT.md)
+
+Assistant streams also emit `preview` events with redacted text and an `append` flag. Only the final `result` contains validated proposals.
+
+`GET /api/workspace/schedules?project=<id>` lists schedules with `q`, `kind`, `status` and `page` filters. Pass `id` for one schedule’s upcoming times and runs, or `catalog=1` for eligible resources. `POST /api/workspace/schedules` accepts `preview`, `create`, `edit`, `rename`, `duplicate`, `pause`, `resume`, `run`, `cancel` and `delete`. It requires `projectId` and the schedule ID and revision for existing resources. Use a fresh UUID `operation` for Run Now or repeat the UUID to recover an admitted submission. History and Analytics accept `source=SCHEDULED`, `MONITORING`, `WEB`, `CLI` or `GITHUB`. [Schedules](SCHEDULED_TESTING.md)
+
+`GET /api/workspace/monitors?project=<id>` accepts `q`, `status` and `page`. Use `catalog=1` for target options, or `id` with `hours=24|168|720`, `page` and `incidents` for paginated details. `POST /api/workspace/monitors` accepts `create`, `edit`, `rename`, `duplicate`, `pause`, `resume`, `check`, `cancel` and `delete`. Send `projectId`, and `id` plus `revision` for existing monitors. Use `operation` as a UUID for Check Now and `runId` for cancellation. Both methods require the selected workspace header and verified session. [Monitoring](API_HEALTH_MONITORING.md)
+
+### Automation API v1
+
+CLI and CI clients use `Authorization: Bearer <Studio access token>` under `/api/v1`. Use `GET /auth` for credential status, `GET /catalog` for scoped workspace and project resources, and `GET /catalog/cases/:suiteId` for case IDs.
+
+Submit with `POST /executions` and a UUID in `Idempotency-Key`. The body identifies `kind`, `id` and optional `projectId`, `revision`, `caseId`, `environmentId` and `overrides`. Poll `GET /executions/:id`, cancel with `POST /executions/:id/cancel` and download `GET /executions/:id/reports/json` or `/reports/junit` after completion. [CLI and GitHub Actions guide](CLI_CI_INTEGRATION.md)
+
 The application's backend HTTP endpoints use Next.js Route Handlers under `src/app/api/`. The Playground calls the core engine (`src/engine/`) through these handlers.
 
 ---
 
-## Implemented Development Endpoints
+## Workbench execution endpoints
 
-The Playground opens at `http://localhost:3000/` after sign-in and email verification. Start the separate sandbox with `npm run sandbox`. In OpenAPI Import, drop or choose an OpenAPI 3.0 or 3.1 JSON or YAML file up to 128 KiB. **Use endpoint** opens the API Workspace with the imported request. Select **Tests** there to inspect the imported test rules. These routes require a verified studio session, a same-origin request with `X-Studio-Request: 1`, and `Content-Type: application/json`. They return `404` outside development. Execution targets are restricted to the `http://127.0.0.1:4000` origin. Redirect responses are captured without following them.
+The routes require a verified Studio session, a same-origin request with `X-Studio-Request: 1`, and `Content-Type: application/json`. External sends require `X-Studio-Workspace`, an authorized project through `X-Studio-History-Project` or a scoped saved definition, and Owner or Editor access. Send a new UUID in `X-Studio-Execution` for each run. Reused identities return `409`, suspended access returns `423` at admission, and shared-control outages return `503`. Cancel with `POST /api/playground/cancel` and `{"id":"<execution UUID>"}` in the same workspace scope. Production execution routes return `404` while the deployment opt-in is off. The sandbox and preview OpenAPI import endpoint remain development-only. [External execution configuration](EXTERNAL_API_EXECUTION.md)
 
 | Method and path | JSON request | HTTP `200` response |
 |---|---|---|
@@ -23,7 +47,7 @@ The Playground opens at `http://localhost:3000/` after sign-in and email verific
 | `POST /api/playground/workflows/run` | `{ "steps": [...], "timeoutMs": 30000 }` | Ordered `steps`, overall `status`, `summary`, and `durationMs` |
 | `POST /api/imports/openapi` | `{ "source": "...", "format": "json" }` or `"format": "yaml"` | `{ "operations": [...] }` with endpoint details, parameters, JSON schemas and samples, status suggestions, rules, and review notices |
 
-A request configuration has `url`, `method`, optional `headers` as a string-to-string object, optional JSON `body`, and optional `timeoutMs` from 1 to 60,000 (default 10,000). Supported methods are `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, and `OPTIONS`. Put query parameters in `url`. Omit `body` for `GET`, `HEAD`, or a request with no body.
+A request configuration has `url`, `method`, optional `headers` as a string-to-string object, optional JSON `body`, and optional `timeoutMs` from 1 to 60,000 (default 10,000). The server may use a lower timeout. `maxRedirects` defaults to zero and can request up to five external hops, subject to the deployment ceiling. Supported methods are `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, and `OPTIONS`. Put query parameters in `url`. Omit `body` for `GET`, `HEAD`, or a request with no body.
 
 Set optional `request.auth` in a test configuration, or `auth` in a manual request configuration. Supported forms are `{ type: "bearer", token }`, `{ type: "basic", username, password }`, and `{ type: "api-key", name, value, location: "header" | "query" }`. Omit the property for **No Auth**. When using Auth, leave its credential header or query parameter out of the editable header and URL fields.
 
@@ -31,7 +55,7 @@ A test configuration has `request`, `successStatus`, and `fields`. Each field ru
 
 Optional `authRules` adds `missingStatus` and any of `invalid`, `expired`, or `insufficient` to a test configuration with valid credentials in `request.auth`. Each alternate takes `{ credentials, expectedStatus }`, using the same scheme and location as the valid credential. The baseline uses `successStatus`. The generator uses only supplied credentials and statuses. Playground credentials are held in the current page state, omitted from generated preview auth objects, and redacted from captured output when recognized. Applying an OpenAPI operation clears the current Auth configuration.
 
-The route response stays `200` when the sandbox returns an HTTP error such as `500`. A captured test can be `PASS`, `FAIL`, or `ERROR`. Suite summaries contain `total`, `passed`, `failed`, `errors`, and `durationMs`. Invalid configuration returns `400` and unsupported request content types return `415`. Test configurations are limited to 32 KiB (`413` if exceeded) and 25 generated cases. For manual requests, a network error returns `502` and a timeout returns `504`. Test runs report those conditions inside the case's `ERROR` result.
+The route returns `200` and captures `statusCode` when the target returns an HTTP error such as `500`. Invalid configuration returns `400`, oversized requests return `413`, unsupported content types return `415`, and execution limits can return `429`. Manual network errors return `502` and timeouts return `504`. Suite and workflow results include transport failures at the affected case or step. External responses include encoded byte counts in `capture.wireBytes` and may include sanitized `redirects`. [Execution limits](EXTERNAL_API_EXECUTION.md)
 
 ### Response assertions
 
@@ -54,7 +78,7 @@ The import route validates OpenAPI 3.0.x and 3.1.x JSON or YAML uploads up to 12
 
 Use **OpenAPI Import** on the home page, select an endpoint and server, then select **Use endpoint**. Review the editable URL, scalar path/query/header parameters, and JSON body. The UI identifies documented examples, defaults, and generated samples. Choose expected statuses when the specification leaves them missing or ambiguous. The importer suggests a success status when there is one explicit 2xx match and an invalid-input status when `400` or `422` is the only documented error response.
 
-Top-level object properties can supply required, type, email, non-empty, and inclusive numeric or length rules. A minimum length of 1 becomes a non-empty rule. Nested field assertions, composition, custom formats, and other unmapped constraints require manual review. The execution routes retain the sandbox origin restriction even when the document lists other servers.
+Top-level object properties can supply required, type, email, non-empty, and inclusive numeric or length rules. A minimum length of 1 becomes a non-empty rule. Nested field assertions, composition, custom formats, and other unmapped constraints require manual review. An imported server is subject to the same authorization and network policy when sent.
 
 The [registration sample](../sandbox/registration.openapi.yaml) describes the intended `201` and `400` behavior. Apply its endpoint, review the rules, and run the generated suite to reproduce both intentional sandbox failures.
 
@@ -170,7 +194,7 @@ Invitations expire after seven days. Missing or non-live invitation tokens retur
 
 The editor submits each variable as `{ id?, name, type, enabled, value? }`. Names start with a letter or underscore, contain at most 64 characters, and are unique within the environment. Values can contain up to 2,048 characters. An environment can contain up to 50 variables within the 64 KiB request limit. Text accepts `""`. For a Secret row omit `value` to retain its existing ciphertext, or supply a non-empty replacement. Reads show its ID, name, type, enabled state and `configured` flag.
 
-To execute a template with an environment, send `X-Studio-Workspace`, `X-Studio-Project`, and `X-Studio-Environment` to the existing playground routes. The browser also sends `X-Studio-Environment-Revision` so a recently changed environment requires review before execution. The server loads the environment for each request. A role or scope failure blocks execution. All resolved URLs must still target `http://127.0.0.1:4000`. Generation previews do not decrypt secrets. Format and boundary rules on secret-backed sample fields require a separate public fixture value.
+To execute a template with an environment, send `X-Studio-Workspace`, `X-Studio-Project`, and `X-Studio-Environment` to the execution routes. For a manual external request, also send `X-Studio-History-Project` with the same project ID. The browser sends `X-Studio-Environment-Revision` so a recently changed environment requires review before execution. The server resolves the environment and validates the resulting destination. Generation previews use safe placeholder values for secrets. Format and boundary rules on secret-backed sample fields require a separate public fixture value.
 
 ## Planned Endpoints
 

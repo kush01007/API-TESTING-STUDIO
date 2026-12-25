@@ -1,0 +1,9 @@
+{
+  "name": "api-testing-studio-cli",
+  "version": "0.1.0",
+  "description": "Run saved API Testing Studio tests and workflows from terminals and CI.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "bin": { "studio": "./dist/main.js" },
+  "files": ["dist", "README.md"]
+}

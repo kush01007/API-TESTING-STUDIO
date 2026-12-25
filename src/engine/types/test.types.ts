@@ -8,6 +8,7 @@ import type { HttpRequest } from "./request.types";
 export interface TestCase {
   id: string;
   name: string;
+  origin?: "ai";
   request: HttpRequest;
   assertions: readonly AssertionDefinition[];
 }

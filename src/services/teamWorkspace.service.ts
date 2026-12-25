@@ -8,18 +8,28 @@ import { inWorkspace, recordWorkspaceActivity, teamOnly, workspaceNotFound } fro
 
 export async function listWorkspaces(userId: string): Promise<WorkspaceSummary[]> {
   const memberships = await workspaceDb().workspaceMember.findMany({
-    where: { userId, OR: [{ workspace: { type: "TEAM" } }, { workspaceId: userId, workspace: { type: "PERSONAL" }, role: "OWNER" }] },
-    select: { role: true, workspace: { select: { id: true, name: true, type: true } } },
+    where: { userId, OR: [{ workspace: { type: "TEAM" } }, { workspaceId: userId, workspace: { type: "PERSONAL" }, role: "OWNER" },
+      { workspace: { type: "PRIVATE", privateOwnerId: userId }, role: "OWNER" }] },
+    select: { role: true, workspace: { select: { id: true, name: true, type: true, description: true } } },
     orderBy: [{ workspace: { type: "asc" } }, { workspace: { name: "asc" } }, { workspaceId: "asc" }],
   });
   return memberships.map(({ workspace, role }) => ({ ...workspace, role }));
 }
 
-export async function createTeamWorkspace(userId: string, name: string): Promise<WorkspaceSummary> {
+export async function projectOverview(userId: string) {
+  const workspaces = await listWorkspaces(userId);
+  const projects = await workspaceDb().project.findMany({
+    where: { workspaceId: { in: workspaces.map(({ id }) => id) }, workspace: { members: { some: { userId } } } },
+    select: { id: true, name: true, workspaceId: true, description: true }, orderBy: [{ name: "asc" }, { id: "asc" }],
+  });
+  return { workspaces, projects };
+}
+
+export async function createTeamWorkspace(userId: string, name: string, type: "PRIVATE" | "TEAM" = "TEAM", description = ""): Promise<WorkspaceSummary> {
   return workspaceDb().$transaction(async (tx) => {
     const workspace = await tx.workspace.create({
-      data: { name, type: "TEAM", members: { create: { userId, role: "OWNER" } } },
-      select: { id: true, name: true, type: true },
+      data: { name, type, ...(description && { description }), ...(type === "PRIVATE" && { privateOwnerId: userId }), members: { create: { userId, role: "OWNER" } } },
+      select: { id: true, name: true, type: true, description: true },
     });
     await recordWorkspaceActivity(tx, { id: workspace.id, userId }, "created", "workspace", workspace.id);
     return { ...workspace, role: "OWNER" };
@@ -42,10 +52,9 @@ export async function getTeamSettings(workspaceId: string, userId: string) {
   });
 }
 
-export async function renameTeam(workspaceId: string, userId: string, name: string) {
+export async function renameTeam(workspaceId: string, userId: string, name: string, description?: string) {
   return inWorkspace(workspaceId, userId, "admin", async (tx, access) => {
-    if (access.type !== "TEAM") throw teamOnly();
-    const workspace = await tx.workspace.update({ where: { id: workspaceId }, data: { name }, select: { id: true, name: true } });
+    const workspace = await tx.workspace.update({ where: { id: workspaceId }, data: { name, description }, select: { id: true, name: true, description: true } });
     await recordWorkspaceActivity(tx, access, "updated", "workspace", workspaceId);
     return workspace;
   });
@@ -53,8 +62,8 @@ export async function renameTeam(workspaceId: string, userId: string, name: stri
 
 export async function deleteTeam(workspaceId: string, userId: string) {
   return inWorkspace(workspaceId, userId, "admin", (tx, access) => {
-    if (access.type !== "TEAM") throw teamOnly();
-    return tx.workspace.delete({ where: { id: workspaceId, type: "TEAM" }, select: { id: true } });
+    if (access.type === "PERSONAL") throw jsonResponse({ message: "The default personal workspace cannot be deleted." }, 403);
+    return tx.workspace.delete({ where: { id: workspaceId, type: access.type }, select: { id: true } });
   });
 }
 

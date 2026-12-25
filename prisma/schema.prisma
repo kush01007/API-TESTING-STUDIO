@@ -21,6 +21,8 @@ enum HttpMethod {
 
 enum RunKind {
   SUITE
+  CASE
+  ASSERTION
   WORKFLOW
   REQUEST
   REGRESSION
@@ -37,11 +39,13 @@ enum ResultStatus {
 enum AccountTokenPurpose {
   EMAIL_VERIFICATION
   PASSWORD_RESET
+  PASSWORD_SETUP
 }
 
 enum WorkspaceType {
   PERSONAL
   TEAM
+  PRIVATE
 }
 
 enum WorkspaceRole {
@@ -69,6 +73,7 @@ model User {
   workspaceInvitations WorkspaceInvitation[]
   workspaceActivity    WorkspaceActivity[]
   environmentSelections EnvironmentSelection[]
+  executionHistory TestRun[]
   sessions        Session[]
   accountTokens   AccountToken[]
 }
@@ -102,6 +107,8 @@ model Session {
 model Workspace {
   id          String                @id @default(uuid()) @db.Uuid
   name        String                @db.VarChar(100)
+  description String                @default("") @db.VarChar(500)
+  privateOwnerId String?            @db.Uuid
   type        WorkspaceType
   createdAt   DateTime              @default(now())
   updatedAt   DateTime              @updatedAt
@@ -109,6 +116,7 @@ model Workspace {
   invitations WorkspaceInvitation[]
   activity    WorkspaceActivity[]
   projects    Project[]
+  ai          WorkspaceAi?
 }
 
 model WorkspaceMember {
@@ -169,6 +177,10 @@ model Project {
   suites       TestSuite[]
   workflows    Workflow[]
   runs         TestRun[]
+  assistantChats AiConversation[]
+  schedules TestSchedule[]
+  scheduleRuns ScheduleRun[]
+  healthMonitors HealthMonitor[]
 
   @@index([workspaceId, name])
 }
@@ -207,6 +219,7 @@ model SavedRequest {
   testSuites   TestSuite[]
   steps        WorkflowStep[]
   baselines    RegressionBaseline[]
+  runs         TestRun[]
 
   @@index([collectionId, name])
   @@index([projectId, name])
@@ -318,6 +331,421 @@ model RegressionBaseline {
   @@index([requestId, fingerprint])
 }
 
+model OutboundExecution {
+  userId      String    @db.Uuid
+  id          String    @db.Uuid
+  workspaceId String   @db.Uuid
+  sessionId   String?   @db.Uuid
+  projectId   String?   @db.Uuid
+  leaseToken  String?   @db.Uuid
+  active      Boolean   @default(false)
+  cancelled   Boolean   @default(false)
+  hops        Int       @default(0)
+  deadlineAt  DateTime  @db.Timestamptz(3)
+  leaseUntil  DateTime  @db.Timestamptz(3)
+  retainUntil DateTime  @db.Timestamptz(3)
+
+  @@id([userId, id])
+  @@index([active, leaseUntil])
+  @@index([retainUntil])
+}
+
+model OutboundRate {
+  window   BigInt
+  key      String
+  used     Int
+
+  @@id([window, key])
+}
+
+model OutboundSuspension {
+  scope     String
+  subject   String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([scope, subject])
+}
+
+model OutboundControlEvent {
+  id        BigInt   @id @default(autoincrement())
+  scope     String
+  subject   String
+  action    String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+model NotificationEvent {
+  id String @id @default(uuid()) @db.Uuid
+  workspaceId String @db.Uuid
+  projectId String? @db.Uuid
+  resourceId String? @db.Uuid
+  historyId String? @db.Uuid
+  identity String @db.VarChar(160)
+  kind String @db.VarChar(32)
+  severity String @db.VarChar(12)
+  title String @db.VarChar(150)
+  description String @db.VarChar(250)
+  streak Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  inbox NotificationInbox[]
+  deliveries AlertDelivery[]
+  @@unique([workspaceId, identity])
+  @@index([workspaceId, createdAt, id])
+  @@index([createdAt])
+}
+
+model NotificationInbox {
+  eventId String @db.Uuid
+  userId String @db.Uuid
+  event NotificationEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  readAt DateTime? @db.Timestamptz(3)
+  @@id([eventId,userId])
+  @@index([userId,readAt])
+}
+
+model NotificationPreference {
+  workspaceId String @db.Uuid
+  userId String @db.Uuid
+  enabled Boolean @default(true)
+  email Boolean @default(false)
+  timezone String @default("UTC") @db.VarChar(64)
+  quietFrom Int?
+  quietTo Int?
+  snoozeUntil DateTime? @db.Timestamptz(3)
+  @@id([workspaceId,userId])
+}
+
+model AlertChannel {
+  id String @id @default(uuid()) @db.Uuid
+  workspaceId String @db.Uuid
+  ownerId String @db.Uuid
+  name String @db.VarChar(100)
+  kind String @db.VarChar(12)
+  enabled Boolean @default(false)
+  secret Json?
+  revision Int @default(1)
+  @@index([workspaceId])
+}
+
+model AlertRule {
+  id String @id @default(uuid()) @db.Uuid
+  workspaceId String @db.Uuid
+  ownerId String @db.Uuid
+  projectId String? @db.Uuid
+  resourceId String? @db.Uuid
+  name String @db.VarChar(100)
+  enabled Boolean @default(true)
+  kinds String[]
+  severity String @db.VarChar(12)
+  threshold Int @default(1)
+  cooldown Int @default(30)
+  recovery Boolean @default(true)
+  mutedUntil DateTime? @db.Timestamptz(3)
+  channelIds String[] @db.Uuid
+  lastSent DateTime? @db.Timestamptz(3)
+  lastEvent DateTime? @db.Timestamptz(3)
+  revision Int @default(1)
+  @@index([workspaceId, enabled])
+}
+
+model AlertDelivery {
+  id String @id @default(uuid()) @db.Uuid
+  workspaceId String @db.Uuid
+  eventId String @db.Uuid
+  event NotificationEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  channelId String @db.Uuid
+  ruleId String? @db.Uuid
+  ruleRevision Int?
+  channelRevision Int
+  label String @db.VarChar(100)
+  state String @db.VarChar(16)
+  attempts Int @default(0)
+  dueAt DateTime @default(now()) @db.Timestamptz(3)
+  leaseUntil DateTime? @db.Timestamptz(3)
+  token String? @db.Uuid
+  reason String? @db.VarChar(150)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@unique([eventId,channelId])
+  @@index([state,dueAt])
+  @@index([workspaceId,createdAt,id])
+}
+
+model WorkspaceAi {
+  provider String @default("openrouter") @db.VarChar(16)
+  workspaceId String @id @db.Uuid
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  enabled Boolean @default(false)
+  allowEditors Boolean @default(false)
+  zeroRetention Boolean @default(false)
+  model String? @db.VarChar(150)
+  encryptedKey Json?
+  updatedAt DateTime @updatedAt
+}
+
+model AiUsage {
+  id String @id @default(uuid()) @db.Uuid
+  workspaceId String @db.Uuid
+  actorId String @db.Uuid
+  model String @db.VarChar(150)
+  keyMode String @db.VarChar(12)
+  openedAt DateTime @default(now())
+  expiresAt DateTime
+  state String @db.VarChar(12)
+  tokens Int?
+  microdollars Int
+
+  @@index([openedAt])
+  @@index([workspaceId, openedAt])
+  @@index([actorId, openedAt])
+}
+
+model AiDraft {
+  id String @id @default(uuid()) @db.Uuid
+  workspaceId String @db.Uuid
+  projectId String @db.Uuid
+  actorId String @db.Uuid
+  model String @db.VarChar(150)
+  source String @db.VarChar(25)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  draft Json
+
+  @@index([workspaceId, projectId, actorId, createdAt])
+}
+
+model AiConversation {
+  id             String    @id @default(uuid()) @db.Uuid
+  workspaceId    String    @db.Uuid
+  projectId      String    @db.Uuid
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  actorId        String    @db.Uuid
+  title          String    @db.VarChar(100)
+  version        Int       @default(0)
+  turns          Json
+  pendingId      String?   @db.Uuid
+  pendingUntil   DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([workspaceId, projectId, actorId, updatedAt, id], map: "AiConversation_scope_updated_idx")
+}
+
+model CiCredential {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @db.Uuid
+  projectId   String    @db.Uuid
+  ownerId     String?   @db.Uuid
+  createdBy   String    @db.Uuid
+  name        String    @db.VarChar(100)
+  prefix      String    @db.VarChar(16)
+  hash        String    @unique @db.VarChar(64)
+  permission  String    @db.VarChar(8)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime  @db.Timestamptz(3)
+  lastUsedAt  DateTime? @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+
+  @@index([workspaceId, projectId])
+}
+
+model CiCredentialEvent {
+  id           BigInt   @id @default(autoincrement())
+  credentialId String   @db.Uuid
+  workspaceId  String   @db.Uuid
+  actorId      String?  @db.Uuid
+  action       String   @db.VarChar(12)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([credentialId, createdAt])
+}
+
+model CiJob {
+  id              String    @id @default(uuid()) @db.Uuid
+  workspaceId     String    @db.Uuid
+  projectId       String    @db.Uuid
+  credentialId    String?   @db.Uuid
+  idempotencyKey  String    @db.Uuid
+  inputDigest     String    @db.VarChar(64)
+  source          String    @db.VarChar(12)
+  metadata        Json?
+  input           Json
+  result          Json?
+  historyId       String?   @db.Uuid
+  state           String    @default("QUEUED") @db.VarChar(10)
+  progress        Int       @default(0)
+  cancelRequested Boolean   @default(false)
+  leaseToken      String?   @db.Uuid
+  leaseUntil      DateTime? @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt       DateTime  @db.Timestamptz(3)
+  startedAt       DateTime? @db.Timestamptz(3)
+  finishedAt      DateTime? @db.Timestamptz(3)
+
+  @@unique([credentialId, idempotencyKey])
+  @@index([state, createdAt])
+  @@index([workspaceId, projectId, createdAt])
+  @@index([finishedAt])
+}
+
+model TestSchedule {
+  id                  String    @id @default(uuid()) @db.Uuid
+  workspaceId         String    @db.Uuid
+  projectId           String    @db.Uuid
+  project             Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  actorId             String    @db.Uuid
+  name                String    @db.VarChar(100)
+  purpose             String    @default("TESTING") @db.VarChar(10)
+  targetKind          String    @db.VarChar(12)
+  targetId            String    @db.Uuid
+  targetName          String    @db.VarChar(100)
+  targetRevision      String    @db.VarChar(120)
+  environmentId       String?   @db.Uuid
+  environmentName     String?   @db.VarChar(100)
+  environmentRevision String?   @db.VarChar(32)
+  cadence             String    @db.VarChar(8)
+  intervalMinutes     Int?
+  cron                String?   @db.VarChar(120)
+  timezone            String    @db.VarChar(80)
+  startsAt            DateTime? @db.Timestamptz(3)
+  endsAt              DateTime? @db.Timestamptz(3)
+  anchor              DateTime  @db.Timestamptz(3)
+  paused              Boolean   @default(false)
+  allowWrites         Boolean   @default(false)
+  missedPolicy        String    @db.VarChar(8)
+  retries             Int       @default(0)
+  nextRunAt           DateTime? @db.Timestamptz(3)
+  retryAt             DateTime? @db.Timestamptz(3)
+  retryFor            DateTime? @db.Timestamptz(3)
+  retryAttempt        Int       @default(0)
+  revision            Int       @default(1)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([workspaceId, projectId, name])
+  @@index([paused, nextRunAt])
+  @@index([paused, retryAt])
+}
+
+model ScheduleRun {
+  id                  String    @id @db.Uuid
+  workspaceId         String    @db.Uuid
+  projectId           String    @db.Uuid
+  project             Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  scheduleId          String    @db.Uuid
+  scheduleName        String    @db.VarChar(100)
+  scheduleRevision    Int
+  targetRevision      String    @db.VarChar(120)
+  environmentName     String?   @db.VarChar(100)
+  intendedAt          DateTime  @db.Timestamptz(3)
+  trigger             String    @db.VarChar(8)
+  attempt             Int
+  state               String    @db.VarChar(10)
+  purpose             String    @default("TESTING") @db.VarChar(10)
+  healthOutcome       String?   @db.VarChar(12)
+  healthState         String?   @db.VarChar(12)
+  httpStatus          Int?
+  responseMs          Float?
+  certificateExpiresAt DateTime? @db.Timestamptz(3)
+  message             String?   @db.VarChar(250)
+  historyId           String?   @db.Uuid
+  startedAt           DateTime? @db.Timestamptz(3)
+  finishedAt          DateTime? @db.Timestamptz(3)
+
+  @@unique([scheduleId, intendedAt, trigger, attempt], map: "ScheduleRun_occurrence_key")
+  @@index([workspaceId, scheduleId, intendedAt])
+  @@index([scheduleId, state])
+  @@index([purpose, finishedAt])
+}
+
+model HealthMonitor {
+  id             String    @id @db.Uuid
+  workspaceId    String    @db.Uuid
+  projectId      String    @db.Uuid
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  endpoint       String    @db.VarChar(1024)
+  standalone     Json?
+  checks         Json
+  timeoutMs      Int
+  latencyMs      Int?
+  failureLimit   Int
+  recoveryLimit  Int
+  maintenanceFrom DateTime? @db.Timestamptz(3)
+  maintenanceTo   DateTime? @db.Timestamptz(3)
+  archivedAt     DateTime? @db.Timestamptz(3)
+  state          String    @default("UNKNOWN") @db.VarChar(12)
+  failures       Int       @default(0)
+  recoveries     Int       @default(0)
+  lastObservedAt DateTime? @db.Timestamptz(3)
+  firstFailureAt DateTime? @db.Timestamptz(3)
+  certificateExpiresAt DateTime? @db.Timestamptz(3)
+  incidents      HealthIncident[]
+  daily          HealthDaily[]
+
+  @@index([workspaceId, projectId, archivedAt])
+}
+
+model HealthIncident {
+  id              String   @id @default(uuid()) @db.Uuid
+  monitorId       String   @db.Uuid
+  monitor         HealthMonitor @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  openedAt        DateTime @db.Timestamptz(3)
+  firstFailureAt  DateTime @db.Timestamptz(3)
+  resolvedAt      DateTime? @db.Timestamptz(3)
+  reason          String   @db.VarChar(250)
+  resolution      String?  @db.VarChar(30)
+  openingCheckId  String   @db.Uuid
+  closingCheckId  String?  @db.Uuid
+  events          HealthEvent[]
+
+  @@index([monitorId, openedAt])
+  @@index([resolvedAt])
+}
+
+model HealthEvent {
+  id          BigInt   @id @default(autoincrement())
+  incidentId  String   @db.Uuid
+  incident    HealthIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  kind        String   @db.VarChar(12)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([incidentId, kind])
+  @@index([createdAt, id])
+}
+
+model HealthDaily {
+  monitorId   String   @db.Uuid
+  monitor     HealthMonitor @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  day         DateTime @db.Date
+  successes   Int      @default(0)
+  failures    Int      @default(0)
+  unknown     Int      @default(0)
+  maintenance Int     @default(0)
+  samples     Int      @default(0)
+  totalMs     Float    @default(0)
+  minMs       Float?
+  maxMs       Float?
+
+  @@id([monitorId, day])
+  @@index([day])
+}
+
+model GoogleLinkEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  method    String   @db.VarChar(12)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, createdAt])
+}
+
+model CiWorker {
+  id         String   @id @db.Uuid
+  workspaceId String? @db.Uuid
+  readyUntil DateTime @db.Timestamptz(3)
+
+  @@index([workspaceId, readyUntil])
+}
+
 model TestRun {
   id            String       @id @default(uuid()) @db.Uuid
   projectId     String       @db.Uuid
@@ -329,7 +757,29 @@ model TestRun {
   baselineId    String?      @db.Uuid
   baseline      RegressionBaseline? @relation(fields: [baselineId], references: [id], onDelete: SetNull)
   definitionRevision String? @db.VarChar(32)
+  configurationDigest String? @db.VarChar(64)
+  requestId     String?      @db.Uuid
+  request       SavedRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  actorId       String?      @db.Uuid
+  actor         User?        @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  executionKey  String?      @db.Uuid
+  parentRunId   String?      @db.Uuid
+  name          String?      @db.VarChar(100)
+  environmentName String?    @db.VarChar(100)
+  environmentRevision String? @db.VarChar(32)
+  method        HttpMethod?
+  target        String?      @db.VarChar(4096)
+  httpStatus    Int?
+  responseDurationMs Float?
+  caseCount     Int?
+  assertionCount Int?
+  assertionsPassed Int?
+  regressionDetected Boolean?
+  replay        Json?
+  replayUnavailable String?  @db.VarChar(200)
   evidence      Json?
+  source        String       @default("WEB") @db.VarChar(12)
+  ciMetadata    Json?
   environmentId String?      @db.Uuid
   environment   Environment? @relation(fields: [environmentId], references: [id], onDelete: SetNull)
   kind          RunKind
@@ -340,6 +790,11 @@ model TestRun {
   results       TestResult[]
 
   @@index([projectId, startedAt])
+  @@index([projectId, durationMs, id])
+  @@index([projectId, kind, startedAt])
+  @@index([projectId, status, startedAt])
+  @@index([requestId])
+  @@unique([actorId, executionKey])
   @@index([suiteId])
   @@index([workflowId])
   @@index([environmentId])
@@ -358,6 +813,7 @@ model TestResult {
   name           String        @db.VarChar(100)
   status         ResultStatus
   httpStatus     Int?
+  responseDurationMs Float?
   durationMs     Float
   details        Json
   createdAt      DateTime      @default(now())

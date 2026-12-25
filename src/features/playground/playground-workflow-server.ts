@@ -8,7 +8,7 @@ import type { HttpRequest, JsonValue } from "@/engine/types/request.types";
 import { checkedCookies, checkedPayload } from "@/engine/executor/requestPayload";
 import { MAX_WORKFLOW_STEPS, MAX_WORKFLOW_TIMEOUT_MS, type WorkflowConfig, type WorkflowResult, type WorkflowStep } from "@/engine/types/workflow.types";
 import { checkPlaygroundAssertions } from "./playground-assertion-server";
-import { HTTP_METHODS, SANDBOX_ORIGIN } from "./playground-config";
+import { HTTP_METHODS, MAX_REQUEST_REDIRECTS, SANDBOX_ORIGIN } from "./playground-config";
 import { isSensitiveName, playgroundRedactor } from "./playground-output-redaction";
 import { invalid, isObject, requestAuthTemplate, type Validation } from "./playground-server";
 import { publicAssertion } from "./playground-test-result";
@@ -31,12 +31,15 @@ export function validateWorkflow(value: unknown): Validation<WorkflowConfig> {
         (step.continueOnFailure !== undefined && typeof step.continueOnFailure !== "boolean")) {
       return invalid(`${label} Use a unique ID and provide a request.`);
     }
-    const { url, method, body, headers, timeoutMs, auth: suppliedAuth } = step.request;
+    const { url, method, body, headers, timeoutMs, maxRedirects, auth: suppliedAuth } = step.request;
     if (typeof url !== "string" || !url.trim() || typeof method !== "string" || !HTTP_METHODS.some((allowed) => allowed === method)) {
       return invalid(`${label} Provide a supported HTTP method and a URL template.`);
     }
     const auth = requestAuthTemplate(suppliedAuth);
     if (auth === false) return invalid(`${label} The Auth configuration is invalid.`);
+    if (maxRedirects !== undefined && (typeof maxRedirects !== "number" || !Number.isInteger(maxRedirects) || maxRedirects < 0 || maxRedirects > MAX_REQUEST_REDIRECTS)) {
+      return invalid(`${label} Use between 0 and ${MAX_REQUEST_REDIRECTS} redirects.`);
+    }
     // The executor checks the actual URL after substitution. The placeholder is deliberately not parsed here.
     const assertions = checkPlaygroundAssertions(step.assertions, { ...step.request, url: SANDBOX_ORIGIN });
     if (!assertions.ok) {
@@ -55,6 +58,7 @@ export function validateWorkflow(value: unknown): Validation<WorkflowConfig> {
       const payload = checkedPayload(step.request.payload);
       const cookies = checkedCookies(step.request.cookies, false);
       steps.push({ id: step.id, name: step.name, request: { url, method, auth, body: body as JsonValue | undefined,
+        ...(maxRedirects && { maxRedirects }),
         timeoutMs: timeoutMs as number | undefined, headers: headers as HttpRequest["headers"], ...(payload && { payload }), ...(cookies && { cookies }) },
       assertions: assertions.value, extract, ...(step.continueOnFailure ? { continueOnFailure: true } : {}) });
     } catch (error) { return invalid(`${label} ${error instanceof Error ? error.message : "Invalid request payload."}`); }

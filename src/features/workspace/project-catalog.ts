@@ -129,6 +129,36 @@ function removeCollection(folders: CollectionSummary[], collectionId: string): C
 
 export type ProjectCatalog = ReturnType<typeof useProjectCatalog>;
 
+/** Show disabled placeholders until the server assigns IDs and resolves name collisions. */
+export function previewCopies(project: ProjectSummary, resources: { kind: "folder" | "request"; id: string }[],
+  operation: "copy" | "duplicate", destinationId: string | null): ProjectSummary {
+  const selected = new Set(resources.map(({ kind, id }) => kind + ":" + id));
+  const copies: CollectionSummary[] = [];
+  const requests: { parentId: string | null; row: RequestSummary }[] = [];
+  function collect(folders: CollectionSummary[], rows: RequestSummary[], parentId: string | null) {
+    const target = operation === "duplicate" ? parentId : destinationId;
+    for (const row of rows) {
+      if (selected.has("request:" + row.id)) requests.push({ parentId: target,
+        row: { ...row, id: crypto.randomUUID(), name: row.name.slice(0, 93) + " (copy)", pending: true } });
+    }
+    for (const folder of folders) {
+      if (selected.has("folder:" + folder.id)) {
+        copies.push({ id: crypto.randomUUID(), name: folder.name.slice(0, 93) + " (copy)",
+          parentCollectionId: target, children: [], requests: [], pending: true });
+      } else collect(folder.children, folder.requests, folder.id);
+    }
+  }
+  collect(project.collections, project.requests, null);
+  let collections = project.collections;
+  const root = [...project.requests];
+  for (const copy of copies) collections = upsertCollection(collections, copy);
+  for (const { parentId, row } of requests) {
+    if (parentId) collections = updateFolder(collections, parentId, row);
+    else root.push(row);
+  }
+  return { ...project, requests: root, collections };
+}
+
 /** Moves existing catalog rows in memory while the authorized server operation is pending. */
 export function moveCatalogResources(project: ProjectSummary, resources: { kind: "folder" | "request"; id: string }[], destinationId: string | null): ProjectSummary {
   const folderIds = new Set(resources.filter(({ kind }) => kind === "folder").map(({ id }) => id));

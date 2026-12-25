@@ -80,7 +80,8 @@ test("keeps template references but rejects literal credentials in saved definit
     .toEqual({ type: "bearer", token: "{{workflowToken}}" });
   expect(() => reusableRequest({ ...first.request, headers: { Authorization: "Bearer synthetic-literal" } })).toThrow(/credentials/);
   expect(() => manualCases([{ ...first, assertions: [{ type: "body", path: ["token"], expected: "literal" }] }])).toThrow(/sensitive/);
-  expect(() => reusableRequest({ ...first.request, url: "https://outside.example.test" })).toThrow(/sandbox/);
+  expect(reusableRequest({ ...first.request, url: "https://outside.example.test" }).url).toBe("https://outside.example.test");
+  expect(() => reusableRequest({ ...first.request, url: "file:///local-fixture" })).toThrow("HTTP or HTTPS");
 });
 
 test("binds regression receipts to the actor, tenant and exact redacted evidence", () => {

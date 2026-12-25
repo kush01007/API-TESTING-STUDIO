@@ -6,6 +6,7 @@
 
 import { studioJsonHeaders } from "@/features/account/account-client";
 import { useEffect, useRef, useState } from "react";
+import { AssistantAction } from "./assistant-entry";
 import { ArrowUpRight, FileUp, Plus, ScanLine } from "lucide-react";
 import type { ImportedOperation } from "@/lib/imports/openApiMapping";
 import { HTTP_METHODS, SANDBOX_ORIGIN } from "@/features/playground/playground-config";
@@ -200,6 +201,9 @@ export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessErr
         onDragLeave={(event) => {if(!event.dataTransfer.types.includes("Files"))return;dragDepth.current=Math.max(0,dragDepth.current-1);if(!dragDepth.current)setDragging(false);}}
         onDrop={(event) => {if(!event.dataTransfer.types.includes("Files"))return;event.preventDefault();dragDepth.current=0;setDragging(false);void upload(event.dataTransfer.files);}}>
         <div className="dp-pane-heading"><div><h2>API specification</h2><p>OpenAPI 3.0 / 3.1 · Up to 128 KiB</p></div><div className="dp-actions">
+          <AssistantAction label="Explain specification" disabled={!spec.trim() || new TextEncoder().encode(spec).length > 128 * 1024}
+            prompt="Explain the supplied API operations, expected inputs and outputs, and important functional testing gaps."
+            attachments={() => [{ kind: "openapi", value: spec }]} />
           <Dropdown label="Specification format" value={format} options={[{value:"json",label:"JSON"},{value:"yaml",label:"YAML"}]} onChange={(next) => {setFormat(next);change(spec);}} />
           <Button onClick={() => change(format === "json" ? JSON.stringify({openapi:"3.0.3",info:{title:"Commerce API",version:"1.0.0"},paths:{"/api/products":{get:{responses:{"200":{description:"Product list"}}}}}},null,2) : "openapi: 3.0.3\ninfo:\n  title: Commerce API\n  version: 1.0.0\npaths:\n  /api/products:\n    get:\n      responses:\n        '200':\n          description: Product list")}>Load example</Button>
           <Button onClick={() => fileInput.current?.click()}>Upload file</Button><input ref={fileInput} hidden type="file" accept=".json,.yaml,.yml" aria-label="OpenAPI specification file" onChange={(event) => {if(event.currentTarget.files)void upload(event.currentTarget.files);event.currentTarget.value="";}} />

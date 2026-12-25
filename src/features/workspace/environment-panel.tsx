@@ -225,7 +225,7 @@ export function EnvironmentPanel({ workspaceId, projectId, projectName, catalog,
                 }) },
               ]} />}
             </div>)}
-            {search.trim() && !matches.length && <Blank title="No matching environments" action={<Button onClick={() => setSearch("")}>Clear search</Button>}>Try another preset name.</Blank>}
+            {search.trim() && !matches.length && <Blank icon={<Globe2 size={18} />} title="No matching environments" action={<Button onClick={() => setSearch("")}>Clear search</Button>}>Try another preset name.</Blank>}
           </aside>
           <section className="dp-workpane" aria-label="Variable editor">
             <div className="dp-pane-heading"><div><h2>{draft?.name ?? "Variables"}</h2><p>{readOnly ? "Read-only access to project variables." : "Available to requests and execution tools in this project."}</p></div>
@@ -268,13 +268,13 @@ export function EnvironmentPanel({ workspaceId, projectId, projectName, catalog,
                       </tr>;
                     })}</tbody>
                   </table>
-                </div> : <Blank title="No variables yet">{readOnly ? "This environment has no configured variables." : "Add a variable to reuse it in request drafts."}</Blank>}
+                </div> : <Blank icon={<Globe2 size={18} />} title="No variables yet">{readOnly ? "This environment has no configured variables." : "Add a variable to reuse it in request drafts."}</Blank>}
                 <p className="dp-help-line"><KeyRound size={14} />Use <code>{"{{baseUrl}}"}</code> in request URLs. Secret values are write-only.</p>
                 {!readOnly && <div className="dp-pane-toolbar dp-form-footer">
                   <Button disabled={busy || !dirty} onClick={() => { if (openAllowed()) { reset(baseline); setError(""); } }}>Discard changes</Button>
                   <Button variant="primary" type="submit" disabled={busy || !dirty}>{operation === "saving" ? "Saving…" : "Save variables"}</Button>
                 </div>}
-              </> : catalog.data && <Blank title={rows.length ? "Select an environment" : "No environments"}
+              </> : catalog.data && <Blank icon={<Globe2 size={18} />} title={rows.length ? "Select an environment" : "No environments"}
                 action={!rows.length && !readOnly && <Button onClick={() => changeName("create")}>New environment</Button>}>
                 {rows.length ? "Choose an environment to review its variables." : "Create a preset to organize reusable variables."}
               </Blank>}

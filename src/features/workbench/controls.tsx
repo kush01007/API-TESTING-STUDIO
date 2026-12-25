@@ -1,8 +1,8 @@
 /** Purpose: Shares compact controls, feedback and keyboard-operable dividers across the Studio workbench. */
 
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Button } from "@/features/playground/workspace-controls";
-import { Braces, Check, CircleAlert, Info, Search, X } from "lucide-react";
+import { Check, CircleAlert, Folder, Info, Search, X } from "lucide-react";
 
 export function SearchField({ label, value, onChange, shortcut }: {
   label: string; value: string; onChange: (value: string) => void; shortcut?: string;
@@ -79,10 +79,13 @@ export function InlineName({ label, input: draft, commit, cancel, pending, place
     };
   }, [finishOnOutside]);
   useLayoutEffect(() => {
-    input.current?.focus();
+    input.current?.focus({ preventScroll: true });
+    input.current?.scrollIntoView({ block: "nearest" });
     input.current?.select();
   }, []);
-  return <form ref={form} className="dp-inline-name" data-explorer-create={createRow || undefined} noValidate onFocus={() => { outsideHandled.current = false; }}
+  return <form ref={form} className="dp-inline-name" data-explorer-create={createRow || undefined} noValidate
+    onDragStart={(event) => event.stopPropagation()} onDrop={(event) => event.stopPropagation()}
+    onFocus={() => { outsideHandled.current = false; }}
     onBlur={(event) => {
       // A keyboard focus change out of the entire form commits/cancels; moving to its buttons does not.
       if (finishOnOutside && !pointerDown.current && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) finishOutside();
@@ -101,6 +104,7 @@ export function InlineName({ label, input: draft, commit, cancel, pending, place
     commit(name);
   }}>
     <input ref={input} aria-label={label} placeholder={placeholder} aria-describedby={hint} aria-invalid={invalid || undefined}
+      onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
       value={draft.value} readOnly={pending} maxLength={100} spellCheck={false} enterKeyHint="done" autoComplete="off"
       onChange={(event) => { outsideHandled.current = false; event.currentTarget.setCustomValidity(""); setInvalid(false); draft.change(event.currentTarget.value); }} onKeyDown={(event) => {
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (!pending) cancel(true); }
@@ -111,17 +115,17 @@ export function InlineName({ label, input: draft, commit, cancel, pending, place
         }
       }} />
     <span className="dp-inline-tools">
-      {!finishOnOutside && <Button type="submit" variant="quiet" aria-label="Confirm name" aria-busy={pending || undefined} disabled={pending}><Check size={14} /></Button>}
+      <Button type="submit" className={finishOnOutside ? "dp-touch-confirm" : ""} variant="quiet" aria-label="Confirm name" aria-busy={pending || undefined} disabled={pending}><Check size={14} /></Button>
       <Button type="button" variant="quiet" aria-label="Cancel naming" disabled={pending} onClick={() => cancel(true)}><X size={14} /></Button>
     </span>
     <span id={hint} className="sr-only">{invalid ? "Enter a name to continue. " : ""}Press Enter to confirm or Escape to cancel.</span>
   </form>;
 }
 
-export function Divider({ axis, label, value, min, max, onChange, reset }: {
-  axis: "x" | "y"; label: string; value: number; min: number; max: number; onChange: (value: number) => void; reset?: () => void;
+export function Divider({ axis, label, value, min, max, onChange, reset, reverse = false }: {
+  axis: "x" | "y"; label: string; value: number; min: number; max: number; onChange: (value: number) => void; reset?: () => void; reverse?: boolean;
 }) {
-  const drag = useRef<{ origin: number; value: number; scale: number } | null>(null);
+  const drag = useRef<{ pointer: number; origin: number; value: number; scale: number } | null>(null);
   const hint = useId();
   const update = (next: number) => onChange(Math.round(Math.max(min, Math.min(max, next))));
   return <div className={`dp-divider dp-divider-${axis}`} role="separator" tabIndex={0} aria-label={label}
@@ -129,21 +133,23 @@ export function Divider({ axis, label, value, min, max, onChange, reset }: {
     aria-describedby={reset ? hint : undefined}
     onDoubleClick={reset}
     onPointerDown={(event) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || !event.isPrimary) return;
+      event.preventDefault();
       const size = event.currentTarget.parentElement?.getBoundingClientRect();
-      drag.current = { origin: axis === "x" ? event.clientX : event.clientY, value, scale: axis === "x" ? 1 : 100 / (size?.height || 1) };
+      drag.current = { pointer: event.pointerId, origin: axis === "x" ? event.clientX : event.clientY, value, scale: axis === "x" ? 1 : 100 / (size?.height || 1) };
       event.currentTarget.focus({ preventScroll: true });
       event.currentTarget.setPointerCapture(event.pointerId);
     }}
     onPointerMove={(event) => {
       const start = drag.current;
-      if (start) update(start.value + ((axis === "x" ? event.clientX : event.clientY) - start.origin) * start.scale);
+      if (start && event.pointerId === start.pointer) update(start.value + ((axis === "x" ? event.clientX : event.clientY) - start.origin) * start.scale * (reverse ? -1 : 1));
     }}
+    onPointerCancel={() => { drag.current = null; }}
     onLostPointerCapture={() => { drag.current = null; }}
     onKeyDown={(event) => {
       if (event.key === "Enter" && reset) { event.preventDefault(); reset(); return; }
       const arrows = axis === "x" ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
-      const step = axis === "x" ? 12 : 3;
+      const step = (axis === "x" ? 12 : 3) * (reverse ? -1 : 1);
       const target = event.key === arrows[0] ? value - step : event.key === arrows[1] ? value + step
         : event.key === "Home" ? min : event.key === "End" ? max : null;
       if (target === null) return;
@@ -152,8 +158,8 @@ export function Divider({ axis, label, value, min, max, onChange, reset }: {
     }}><span aria-hidden="true" />{reset && <small id={hint} className="sr-only">Use arrow keys to resize. Press Enter or double-click to reset.</small>}</div>;
 }
 
-export function Dialog({ title, description, close, children, locked = false, restoreFocus = false }: {
-  title: string; description?: string; close: () => void; children: ReactNode; locked?: boolean; restoreFocus?: boolean;
+export function Dialog({ title, description, close, children, locked = false, restoreFocus = false, icon, className }: {
+  title: string; description?: string; close: () => void; children: ReactNode; locked?: boolean; restoreFocus?: boolean; icon?: ReactNode; className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -167,28 +173,58 @@ export function Dialog({ title, description, close, children, locked = false, re
       if (restoreFocus && trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
     };
   }, [restoreFocus]);
-  return <dialog ref={ref} className="dp-dialog" aria-labelledby={id} aria-describedby={description ? `${id}-description` : undefined}
+  return <dialog ref={ref} className={className ? "dp-dialog " + className : "dp-dialog"} aria-labelledby={id} aria-describedby={description ? `${id}-description` : undefined}
     onCancel={(event) => { event.preventDefault(); close(); }}
     onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="dp-dialog-inner">
-      <header><h2 id={id}>{title}</h2><Button variant="quiet" aria-label="Close dialog" onClick={close} disabled={locked || undefined}><X size={16} /></Button></header>
+      <header><h2 id={id}>{icon}{title}</h2><Button variant="quiet" aria-label="Close dialog" onClick={close} disabled={locked || undefined}><X size={16} /></Button></header>
       {description && <p id={`${id}-description`}>{description}</p>}
       {children}
     </div>
   </dialog>;
 }
 
-export function Blank({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
-  return <div className="dp-blank"><span className="dp-blank-icon"><Braces size={18} /></span><strong>{title}</strong><p>{children}</p>{action}</div>;
+export function Blank({ title, children, action, icon = <Folder size={18} /> }: { title: string; children: ReactNode; action?: ReactNode; icon?: ReactNode }) {
+  return <div className="dp-blank"><span className="dp-blank-icon" aria-hidden="true">{icon}</span><strong>{title}</strong><p>{children}</p>{action}</div>;
 }
 
 export type Notify = (text: string, tone?: "success" | "error" | "info", undo?: () => void) => void;
+type ToastItem = { id: number; text: string; tone: NonNullable<Parameters<Notify>[1]> | "warning"; undo?: () => void };
+
+export function useToasts() {
+  const [items, setItems] = useState<ToastItem[]>([]);
+  const sequence = useRef(0);
+  const notify = useCallback((text: string, tone: ToastItem["tone"] = "success", undo?: () => void) => {
+    const id = ++sequence.current;
+    setItems((before) => [...before.filter((item) => item.text !== text || item.tone !== tone), { id, text, tone, undo }].slice(-4));
+  }, []);
+  const dismiss = useCallback((id: number) => setItems((before) => before.filter((item) => item.id !== id)), []);
+  return { notify, items, dismiss };
+}
+
+export function ToastStack({ items, dismiss }: Pick<ReturnType<typeof useToasts>, "items" | "dismiss">) {
+  return <div className="dp-toast-stack">{items.map((item) => <TimedToast key={item.id} item={item} dismiss={dismiss} />)}</div>;
+}
+
+function TimedToast({ item, dismiss: remove }: { item: ToastItem; dismiss: (id: number) => void }) {
+  const { id, text, tone, undo } = item;
+  const [hovered, hover] = useState(false);
+  const [focused, focus] = useState(false);
+  const dismiss = () => remove(id);
+  useEffect(() => {
+    if (hovered || focused) return;
+    const timer = setTimeout(() => remove(id), undo || tone === "error" ? 10000 : tone === "warning" ? 7000 : 3500);
+    return () => clearTimeout(timer);
+  }, [id, remove, tone, undo, hovered, focused]);
+  return <Toast text={text} tone={tone} undo={undo} dismiss={dismiss} pause={(source) => source === "pointer" ? hover(true) : focus(true)}
+    resume={(source) => source === "pointer" ? hover(false) : focus(false)} />;
+}
 
 export function Toast({ text, tone = "success", undo, dismiss, pause, resume }: {
-  text: string; tone?: "success" | "error" | "info"; undo?: () => void; dismiss: () => void;
+  text: string; tone?: ToastItem["tone"]; undo?: () => void; dismiss: () => void;
   pause: (source: "pointer" | "focus") => void; resume: (source: "pointer" | "focus") => void;
 }) {
-  const Icon = tone === "error" ? CircleAlert : tone === "info" ? Info : Check;
+  const Icon = tone === "error" || tone === "warning" ? CircleAlert : tone === "info" ? Info : Check;
   return <div className="dp-toast" data-tone={tone} onPointerEnter={() => pause("pointer")} onPointerLeave={() => resume("pointer")} onFocus={() => pause("focus")}
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) resume("focus"); }}>
     <Icon size={16} aria-hidden="true" /><span role={tone === "error" ? "alert" : "status"}>{text}</span>

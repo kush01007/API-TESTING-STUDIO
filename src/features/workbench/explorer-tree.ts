@@ -1,9 +1,9 @@
 /** Purpose: Resolves Explorer visibility, selection ranges and resource paths. */
 
 export type ExplorerResourceRef = { kind: "folder" | "request"; id: string };
-export type ExplorerDraft = { name: string; method: string | null; url?: string; incomplete?: boolean; pending?: boolean };
+export type ExplorerDraft = { name: string; method: string | null; url?: string; incomplete?: boolean; pending?: boolean; importOrder?: number };
 export type ExplorerRequest = { id: string; draft: ExplorerDraft };
-export type ExplorerFolder<T extends ExplorerRequest> = { id: string; name: string; pending?: boolean; children?: ExplorerFolder<T>[]; requests: T[] };
+export type ExplorerFolder<T extends ExplorerRequest> = { id: string; name: string; pending?: boolean; importOrder?: number; children?: ExplorerFolder<T>[]; requests: T[] };
 export type ExplorerProject<T extends ExplorerRequest> = { id: string; name: string; requests?: T[]; folders: ExplorerFolder<T>[] };
 
 type CountedFolder = { requests: readonly unknown[]; children?: readonly CountedFolder[] };
@@ -28,18 +28,20 @@ export function visibleExplorerRows<T extends ExplorerRequest>(project: Explorer
       `${draft.name} ${draft.method ?? ""} ${draft.url ?? ""}`.toLowerCase().includes(query))
       .map((item) => ({ kind: "request", id: item.id, depth, parentId, item }));
   }
-  function folders(items: ExplorerFolder<T>[], depth: number, parentId: string | null): ExplorerRow<T>[] {
-    return items.flatMap((item) => {
+  function siblings(items: ExplorerFolder<T>[], leaves: T[], depth: number, parentId: string | null): ExplorerRow<T>[] {
+    const blocks = items.map((item) => {
       const open = isOpen(item.id);
-      const contents = open || query ? [
-        ...folders(item.children ?? [], depth + 1, item.id),
-        ...requests(item.requests, depth + 1, item.id),
-      ] : [];
-      if (query && !item.name.toLowerCase().includes(query) && !contents.length) return [];
-      return [{ kind: "folder" as const, id: item.id, depth, parentId, item }, ...(open ? contents : [])];
+      const contents = open || query ? siblings(item.children ?? [], item.requests, depth + 1, item.id) : [];
+      const rows: ExplorerRow<T>[] = query && !item.name.toLowerCase().includes(query) && !contents.length ? []
+        : [{ kind: "folder", id: item.id, depth, parentId, item }, ...(open ? contents : [])];
+      return { order: item.importOrder ?? -1, rows };
     });
+    for (const row of requests(leaves, depth, parentId)) {
+      if (row.kind === "request") blocks.push({ order: row.item.draft.importOrder ?? -1, rows: [row] });
+    }
+    return blocks.sort((a, b) => a.order - b.order).flatMap(({ rows }) => rows);
   }
-  return isOpen(project.id) ? [...folders(project.folders, 1, null), ...requests(project.requests ?? [], 1, null)] : [];
+  return isOpen(project.id) ? siblings(project.folders, project.requests ?? [], 1, null) : [];
 }
 
 export function explorerSelection(

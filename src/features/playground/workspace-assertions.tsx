@@ -9,12 +9,12 @@ import { Button, Dropdown, ExecutionBadge } from "./workspace-controls";
 
 type AssertionType = AssertionDefinition["type"];
 export type AssertionDraft = { id: string; type: AssertionType; path: string; value: string };
-const labels: Record<AssertionType, string> = {
+export const assertionLabels: Record<AssertionType, string> = {
   status: "HTTP status", body: "Response body value", type: "Data type",
   "required-field": "Required field", schema: "JSON Schema", "response-time": "Maximum response time",
 };
-const options = (Object.keys(labels) as AssertionType[]).map((value) => ({ value, label: labels[value] }));
-const dataTypes = [{ value: "", label: "Choose a type" }, ...JSON_TYPES.map((value) => ({ value, label: value }))];
+export const assertionOptions = (Object.keys(assertionLabels) as AssertionType[]).map((value) => ({ value, label: assertionLabels[value] }));
+export const assertionDataTypes = [{ value: "", label: "Choose a type" }, ...JSON_TYPES.map((value) => ({ value, label: value }))];
 const input = "studio-control mt-1 block w-full font-mono";
 
 export function assertionDrafts(assertions: readonly AssertionDefinition[]): AssertionDraft[] {
@@ -78,7 +78,7 @@ export function buildResponseAssertions(drafts: readonly AssertionDraft[]): Asse
 export function AssertionEditor({ drafts, onChange, limit, disabled, stepStatus = false }: {
   drafts: AssertionDraft[]; onChange: (drafts: AssertionDraft[]) => void; limit: number; disabled?: boolean; stepStatus?: boolean;
 }) {
-  const choices = stepStatus ? options.filter(({ value }) => value !== "status") : options;
+  const choices = stepStatus ? assertionOptions.filter(({ value }) => value !== "status") : assertionOptions;
   return <fieldset disabled={disabled} className="min-w-0 space-y-2">
     {drafts.length === 0 && <p className="text-secondary">Add an assertion to set an expectation for the response.</p>}
     {drafts.map((draft, index) => {
@@ -102,7 +102,7 @@ export function AssertionEditor({ drafts, onChange, limit, disabled, stepStatus 
             onChange={(event) => change({ value: event.target.value })} />
         </label>}
         {draft.type === "type" && <div className="grid max-w-56 gap-1"><span>Expected response type</span>
-          <Dropdown label="Expected response type" value={draft.value} options={dataTypes} disabled={disabled} onChange={(value) => change({ value })} />
+          <Dropdown label="Expected response type" value={draft.value} options={assertionDataTypes} disabled={disabled} onChange={(value) => change({ value })} />
         </div>}
         {(draft.type === "schema" || draft.type === "body") &&
           <JsonEditor key={draft.type} label={draft.type === "schema" ? "JSON Schema (draft-07)" : "Expected value (JSON)"}
@@ -120,7 +120,7 @@ export function AssertionResults({ results }: { results: readonly AssertionResul
   return <ul className="divide-y divide-line rounded-md border border-line" aria-label="Assertion results">
     {results.map((result, index) => <li key={index} className="space-y-1 p-2.5">
       <div className="flex flex-wrap items-center gap-2"><ExecutionBadge status={result.passed ? "PASS" : "FAIL"} />
-        <strong className="text-xs">{labels[result.type]}</strong>
+        <strong className="text-xs">{assertionLabels[result.type]}</strong>
       </div>
       <p className="wrap-anywhere text-secondary">{result.message}</p>
       <p className="wrap-anywhere font-mono text-xs">Expected {JSON.stringify(result.expected)} · Actual {JSON.stringify(result.actual) ?? "missing"}</p>

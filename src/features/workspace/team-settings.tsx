@@ -7,6 +7,7 @@ import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "rea
 import { Button, ConfirmButton, Dropdown, EmptyState, LoadingState, Notice, StatusBadge, Tabs, TabPanel } from "@/features/playground/workspace-controls";
 import { SearchField, SearchMatch } from "@/features/workbench/controls";
 import { AccountAvatar } from "@/features/account/account-avatar";
+import { CopyButton } from "@/features/playground/workspace-code";
 import { teamRequest, WorkspaceRequestError } from "./team-client";
 import type { InvitedRole, WorkspaceActivity, WorkspaceInvitation, WorkspaceMember, WorkspaceSummary } from "./team-data";
 
@@ -17,9 +18,9 @@ type ActivityPage = { items: WorkspaceActivity[]; next: string | null };
 const assignableRoles = [{ value: "EDITOR", label: "Editor" }, { value: "VIEWER", label: "Viewer" }] as const;
 const roleName = { OWNER: "Owner", EDITOR: "Editor", VIEWER: "Viewer" };
 const formatTime = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-const activityLabel = (item: WorkspaceActivity) => item.action === "invited" ? "invitation sent" : `${item.resourceType} ${item.action}`;
+const activityLabel = (item: WorkspaceActivity) => item.action === "invited" ? "invitation created" : `${item.resourceType} ${item.action}`;
 
-function InviteDialog({ invite }: { invite: (email: string, role: InvitedRole) => Promise<boolean> }) {
+function InviteDialog({ invite }: { invite: (email: string, role: InvitedRole, linkOnly: boolean) => Promise<boolean> }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<InvitedRole>("EDITOR");
@@ -31,7 +32,7 @@ function InviteDialog({ invite }: { invite: (email: string, role: InvitedRole) =
     setPending(true);
     setError("");
     try {
-      if (await invite(email, role)) {
+      if (await invite(email, role, (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "link")) {
         dialog.current?.close();
         setEmail("");
       }
@@ -54,7 +55,8 @@ function InviteDialog({ invite }: { invite: (email: string, role: InvitedRole) =
         <p className="text-xs text-secondary">{role === "EDITOR" ? "Editors can edit resources and run sandbox tests." : "Viewers can browse resources and activity."}</p>
         {error && <p role="alert" className="text-negative">{error}</p>}
         <div className="flex justify-end gap-2"><Button onClick={() => dialog.current?.close()} disabled={pending}>Cancel</Button>
-          <Button variant="primary" type="submit" disabled={pending}>{pending ? "Sending…" : "Send invitation"}</Button></div>
+          <Button type="submit" value="link" disabled={pending}>Create link</Button>
+          <Button variant="primary" type="submit" disabled={pending}>{pending ? "Working…" : "Send invitation"}</Button></div>
       </form>
     </dialog>
   </>;
@@ -125,6 +127,7 @@ export function TeamSettings({ workspace, changed, exited, embedded = false, onD
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [notice, setNotice] = useState("");
+  const [inviteLink, setInviteLink] = useState("");
   const id = workspace.id;
   const owner = settings?.workspace.role === "OWNER";
   const name = nameDraft ?? settings?.workspace.name ?? workspace.name;
@@ -154,8 +157,10 @@ export function TeamSettings({ workspace, changed, exited, embedded = false, onD
     setError("");
     setNotice("");
     try {
-      const reply = await teamRequest<{ acceptedByProvider?: boolean }>(path, method, { workspaceId: id, ...data });
-      setNotice(reply.acceptedByProvider === false ? "Invitation is pending. Brevo did not accept the email. Resend it after the cooldown." : message);
+      const reply = await teamRequest<{ acceptedByProvider?: boolean; link?: string }>(path, method, { workspaceId: id, ...data });
+      setInviteLink(reply.link ?? "");
+      setNotice(reply.link ? "Share the link with the invited address. It expires in seven days." : reply.acceptedByProvider === false
+        ? "The invitation is pending. Email submission failed. Retry or create a new link in one minute." : message);
       if (options.exit) exited();
       else {
         if (path === "teams") {
@@ -188,7 +193,8 @@ export function TeamSettings({ workspace, changed, exited, embedded = false, onD
 
   function invitationActions(invitationId: string) {
     return <div className="flex flex-wrap gap-2">
-      <Button disabled={busy} onClick={() => mutate("invitations", "PATCH", { invitationId }, "Brevo accepted the new invitation email. Delivery is unconfirmed.")}>Resend</Button>
+      <Button disabled={busy} onClick={() => mutate("invitations", "PATCH", { invitationId }, "Invitation accepted for sending.")}>Resend</Button>
+      <Button disabled={busy} onClick={() => mutate("invitations", "PATCH", { invitationId, linkOnly: true }, "Link created.")}>Replace link</Button>
       <ConfirmButton disabled={busy} title="Cancel invitation?" description="The recipient will no longer be able to accept this invitation link."
         onConfirm={() => mutate("invitations", "DELETE", { invitationId }, "Invitation cancelled.")}>Cancel invitation</ConfirmButton>
     </div>;
@@ -203,7 +209,7 @@ export function TeamSettings({ workspace, changed, exited, embedded = false, onD
     </header>}
     {loadError && <Notice tone="error" action={<Button onClick={() => { setLoadError(""); setRevision((value) => value + 1); }}>Retry</Button>}>{loadError}</Notice>}
     {error && <Notice tone="error">{error}</Notice>}
-    {notice && <Notice tone="success">{notice}</Notice>}
+    {notice && <Notice tone="success" action={inviteLink && <CopyButton label="Copy invitation link" text={inviteLink} />}>{notice}</Notice>}
     {!settings && !loadError && <LoadingState>Loading workspace settings…</LoadingState>}
     {settings && <div className={embedded && !managed ? "dp-workgrid" : ""}>
       {!managed && (embedded ? <nav className="dp-worknav dp-settings-nav" aria-label="Workspace settings sections">
@@ -257,7 +263,7 @@ export function TeamSettings({ workspace, changed, exited, embedded = false, onD
       </TabPanel>
       {owner && <TabPanel group="team-settings" id="invitations" active={activeSection === "invitations"} className="space-y-3 py-1">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="studio-section-title">Pending invitations</h2>
-          <InviteDialog invite={(email, role) => mutate("invitations", "POST", { email, role }, "Brevo accepted the invitation email. Delivery is unconfirmed.", { insideDialog: true })} /></div>
+          <InviteDialog invite={(email, role, linkOnly) => mutate("invitations", "POST", { email, role, linkOnly }, "Invitation accepted for sending.", { insideDialog: true })} /></div>
         {settings.invitations.length === 0 ? <EmptyState compact title="No pending invitations">Invite a developer to give them editor or viewer access.</EmptyState> : managed
           ? <div className="dp-table-wrap" tabIndex={0} role="region" aria-label="Pending invitations"><table className="dp-table"><thead><tr><th>Email</th><th>Role</th><th>Status</th><th aria-label="Actions" /></tr></thead><tbody>
             {settings.invitations.map((invitation) => <tr key={invitation.id}><td className="wrap-anywhere">{invitation.email}</td><td>{roleName[invitation.role]}</td>

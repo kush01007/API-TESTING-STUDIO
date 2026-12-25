@@ -9,9 +9,9 @@ import * as requests from "@/app/api/workspace/requests/route";
 const db = vi.hoisted(() => ({
   project: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
   collection: { create: vi.fn(), findUniqueOrThrow: vi.fn(), findMany: vi.fn(), update: vi.fn(), delete: vi.fn() },
-  savedRequest: { create: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn(), delete: vi.fn() },
+  savedRequest: { create: vi.fn(), findMany: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn(), delete: vi.fn() },
   workspaceMember: { findUnique: vi.fn() },
-  workspaceActivity: { create: vi.fn() },
+  workspaceActivity: { create: vi.fn(), findMany: vi.fn() },
   $queryRaw: vi.fn(),
   $transaction: vi.fn(),
 }));
@@ -48,7 +48,20 @@ beforeEach(() => {
   vi.stubEnv("DATABASE_URL", "configured-for-mocks");
   db.$transaction.mockImplementation(async (operation) => operation(db));
   db.$queryRaw.mockResolvedValue([{ id: ownerId }]);
+  db.workspaceActivity.findMany.mockResolvedValue([]);
   db.workspaceMember.findUnique.mockResolvedValue({ role: "OWNER", workspace: { id: ownerId, type: "PERSONAL", name: "Personal workspace" } });
+});
+
+test("restores a bounded, ordered set of saved tabs with one workspace-scoped lookup", async () => {
+  const ids = [requestId, collectionId];
+  db.savedRequest.findMany.mockResolvedValue(ids.slice().reverse().map((id) => ({ id, name: "Saved", updatedAt, method: null, collectionId: null })));
+  const query = "?lookup=tabs&projectId=" + projectId + ids.map((id) => "&requestId=" + id).join("");
+  const response = await requests.GET(req("GET", undefined, query));
+  expect(response.status).toBe(200);
+  expect((await response.json()).requests.map(({ id }: { id: string }) => id)).toEqual(ids);
+  expect(db.savedRequest.findMany).toHaveBeenCalledWith({ where: { projectId, project: { workspaceId: ownerId }, id: { in: ids } } });
+  expect((await requests.GET(req("GET", undefined, query.repeat(1) + ("&requestId=" + requestId).repeat(50)))).status).toBe(400);
+  expect(db.savedRequest.findMany).toHaveBeenCalledTimes(1);
 });
 
 test("requires opt-in, a trusted deployment origin and a configured database", async () => {
@@ -313,6 +326,7 @@ test("enforces credential and size restrictions on draft saves sent directly to 
 
 test("returns flat project-scoped data as a recursive folder summary", async () => {
   const childId = "9d58b41f-ae92-4eed-9521-cace5eee4a13";
+  db.workspaceActivity.findMany.mockResolvedValue([{ resourceId: childId, createdAt: updatedAt }]);
   db.project.findMany.mockResolvedValue([{
     id: projectId, name: "Fixture", description: "", requests: [{ id: requestId, name: "Root request", method: "GET" }],
     collections: [
@@ -324,7 +338,7 @@ test("returns flat project-scoped data as a recursive folder summary", async () 
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ projects: [{
     requests: [{ id: requestId, incomplete: false }],
-    collections: [{ id: collectionId, children: [{ id: childId, requests: [{ incomplete: true }] }] }],
+    collections: [{ id: collectionId, children: [{ id: childId, importOrder: updatedAt.getTime(), requests: [{ incomplete: true }] }] }],
   }] });
 });
 

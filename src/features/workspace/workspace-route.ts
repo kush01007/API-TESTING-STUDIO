@@ -20,13 +20,14 @@ export async function workspaceResponse(request: Request, operation: Operation, 
     return playgroundJson({ message: "A same-origin request is required." }, 403);
   }
   if (!process.env.DATABASE_URL?.trim()) {
-    return playgroundJson({ message: "Configure DATABASE_URL and run the workspace migrations to connect the database." }, 503);
+    return playgroundJson({ message: "Workspace storage is unavailable. Try again later." }, 503);
   }
   try {
     const user = await currentUser();
     if (!user) return playgroundJson({ message: "Sign in to continue." }, 401);
     if (!user.emailVerified) return playgroundJson({ message: "Verify your email before opening the workspace." }, 403);
-    return playgroundJson(await operation(user), success);
+    const result = await operation(user);
+    return result instanceof Response ? result : playgroundJson(result, success);
   } catch (error) {
     if (error instanceof Response) return error;
     if (error instanceof WorkspaceInputError) return playgroundJson({ message: error.message }, 400);
@@ -36,7 +37,7 @@ export async function workspaceResponse(request: Request, operation: Operation, 
     if (code === "P2002" || code === "P2003" || code === "P2034") {
       return playgroundJson({ message: "That workspace change conflicted with another record. Refresh and try again." }, 409);
     }
-    return playgroundJson({ message: "The workspace database is unavailable. Check your connection and migrations." }, 503);
+    return playgroundJson({ message: "Could not load the workspace. Try again shortly." }, 503);
   }
 }
 

@@ -34,8 +34,10 @@ export function reusableRequest(value: unknown): HttpRequest {
   const auth = reusableAuth(request.auth);
   if (typeof request.url !== "string" || !request.url.trim() || !validVariableTemplate(request.url)) throw new WorkspaceInputError("Provide a valid request URL template.");
   const structuralUrl = request.url.replace(/^\{\{[^}]+\}\}/, SANDBOX_ORIGIN).replace(/\{\{[^}]+\}\}/g, "variable");
-  try { if (new URL(structuralUrl).origin !== SANDBOX_ORIGIN) throw new Error(); }
-  catch { throw new WorkspaceInputError(`Use the local sandbox (${SANDBOX_ORIGIN}) or a sandbox URL variable.`); }
+  try {
+    const url = new URL(structuralUrl);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error();
+  } catch { throw new WorkspaceInputError("Use an HTTP or HTTPS URL template without embedded credentials."); }
   const headers = Object.entries(request.headers === undefined ? {} : object(request.headers));
   let payload: WirePayload | undefined = undefined;
   let cookies: FormField[] | undefined = undefined;
@@ -53,12 +55,13 @@ export function reusableRequest(value: unknown): HttpRequest {
     }
   }
   const checked = savedDraft({ ...request, config: { headers: headers.map(([key, value]) => ({ key, value })),
-    queries: [], body: request.body, auth: auth ?? { type: "none" } } });
+    queries: [], body: request.body, auth: auth ?? { type: "none" }, maxRedirects: request.maxRedirects } });
   if (checked.config.needsSecrets) credential(undefined);
   return {
     method: checked.method, url: checked.url, timeoutMs: checked.timeoutMs, auth,
     headers: Object.fromEntries(checked.config.headers.map(({ key, value }) => [key, value])),
     body: checked.config.body,
+    ...(checked.config.maxRedirects && { maxRedirects: checked.config.maxRedirects }),
     ...(payload && { payload }), ...(cookies?.length && { cookies }),
   };
 }
@@ -101,7 +104,8 @@ export function manualCases(value: unknown): TestCase[] {
   return value.map((item, index) => {
     const row = object(item);
     const request = reusableRequest(row.request);
-    return { id: `manual-${index + 1}`, name: nameOf(row.name), request, assertions: reusableAssertions(row.assertions, request) };
+    return { id: `manual-${index + 1}`, name: nameOf(row.name), request,
+      ...(row.origin === "ai" && { origin: "ai" as const }), assertions: reusableAssertions(row.assertions, request) };
   });
 }
 

@@ -9,7 +9,7 @@ import { workspaceEnabled } from "@/lib/env";
 import { hashOpaqueToken, newOpaqueToken } from "@/lib/security/opaqueToken";
 
 export type AccountIdentity = { id: string; name: string; email: string };
-export type AccountSession = AccountIdentity & { emailVerified: boolean };
+export type AccountSession = AccountIdentity & { emailVerified: boolean; executionSessionId?: string };
 export const accountIdentity = { id: true, name: true, email: true } as const;
 export const SESSION_SECONDS = 7 * 24 * 60 * 60;
 
@@ -21,18 +21,18 @@ function cookieOptions() {
   return { path: "/", httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const };
 }
 
-export async function currentUser(): Promise<AccountSession | null> {
+export async function currentUser(includeExecutionSession = false): Promise<AccountSession | null> {
   if (!workspaceEnabled()) return null;
   const hash = hashOpaqueToken(await currentSessionToken());
   if (!hash) return null;
   const session = await workspaceDb().session.findUnique({
     where: { tokenHash: hash, expiresAt: { gt: new Date() },
       user: { OR: [{ passwordHash: { not: null } }, { googleSubject: { not: null } }] } },
-    select: { user: { select: { ...accountIdentity, emailVerifiedAt: true } } },
+    select: { ...(includeExecutionSession && { id: true }), user: { select: { ...accountIdentity, emailVerifiedAt: true } } },
   });
   if (!session) return null;
   const { emailVerifiedAt, ...identity } = session.user;
-  return { ...identity, emailVerified: Boolean(emailVerifiedAt) };
+  return { ...identity, emailVerified: Boolean(emailVerifiedAt), ...(includeExecutionSession && { executionSessionId: session.id }) };
 }
 
 export async function newSession(tx: Prisma.TransactionClient, userId: string, previousToken?: string, userAgent?: string | null) {

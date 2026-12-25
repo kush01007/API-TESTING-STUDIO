@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildRequestDraft, newRequestDraft, RequestDraftError, serializeRequestDraft } from "@/features/playground/request-draft";
 import { executePlaygroundRequest } from "@/features/playground/playground-request-client";
 import { loadWorkspaceRequest, renameWorkspaceRequest, writeWorkspaceRequest } from "@/features/workspace/workspace-request-client";
-import { changeDraft, draftKey, isDirty, receiveReply, renamePersistedTab, reorderRequestTabs, replyIsStale, requestEvidenceKey, savedTabReferences, saveSnapshot, tabFromSaved, type RequestTab } from "@/features/workbench/request-tabs";
+import { changeDraft, draftKey, isDirty, receiveReply, renamePersistedTab, reorderRequestTabs, replyIsStale, requestEvidenceKey, savedTabReferences, saveSnapshot, tabFromSaved, restoreSafeDrafts, safeDraftReferences, type RequestTab } from "@/features/workbench/request-tabs";
 import { autoSaveDue, defaultAutoSave, validAutoSave } from "@/features/workbench/auto-save";
 import { saveLocatedRequest } from "@/features/workbench/request-location";
 
@@ -20,6 +20,14 @@ const execution = { kind: "network-error", durationMs: 1, message: "Sandbox unav
 afterEach(() => vi.unstubAllGlobals());
 
 describe("workbench draft and response integration", () => {
+  it("retains only safe blank request settings and ignores untrusted storage fields", () => {
+    const blank = { ...tab, name: "Untitled request", draft: { ...newRequestDraft(), method: "POST" as const, timeout: "2000" } };
+    const safe = safeDraftReferences([blank, tab, changeDraft(blank, { bodyText: "private" }), changeDraft(blank, { url })]);
+    expect(safe).toEqual([{ method: "POST", timeout: "2000" }]);
+    const restored = restoreSafeDrafts([{ ...safe[0], url, headers: [{ key: "Authorization", value: "private" }] }, { method: "INVALID", timeout: "1" }], "project");
+    expect(restored).toHaveLength(1);
+    expect(restored[0].draft).toEqual(blank.draft);
+  });
   it("accepts only bounded saved-resource tab references for reload restoration", () => {
     const requestId = "9d58b41f-ae92-4eed-9521-cace5eee4a14";
     expect(savedTabReferences({ ids: [requestId, requestId], activeId: requestId })).toEqual({ ids: [requestId], activeId: requestId });

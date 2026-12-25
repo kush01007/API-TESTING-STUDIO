@@ -2,8 +2,14 @@
 
 export const studioJsonHeaders = { "Content-Type": "application/json", "X-Studio-Request": "1" };
 
-export function sendAccountRequest(path: string, input: object = {}, method = "POST") {
-  return fetch(`/api/auth/${path}`, { method, headers: studioJsonHeaders, body: JSON.stringify(input) });
+export async function sendAccountRequest(path: string, input: object = {}, method = "POST") {
+  const response = await fetch(`/api/auth/${path}`, { method, headers: studioJsonHeaders, body: JSON.stringify(input) });
+  if (response.ok && ["logout", "logout-all", "login", "signup", "reset-password", "change-password"].includes(path)) {
+    try {
+      for (const key of Object.keys(sessionStorage)) if (key.startsWith("studio.workbench:")) sessionStorage.removeItem(key);
+    } catch { /* Private browsing can disable session storage. */ }
+  }
+  return response;
 }
 
 export async function accountError(response: Response) {

@@ -16,11 +16,11 @@ const activeMember = () => jsonResponse({ message: "This address already belongs
 const invalidInvitation = () => jsonResponse({ message: "This invitation is invalid, expired, cancelled, or already accepted." }, 410);
 const wrongAccount = () => jsonResponse({ message: "Sign in with the verified email address that received the invitation." }, 403);
 
-export async function sendWorkspaceInvitation(workspaceId: string, userId: string, destination: { email: string; role: InvitedRole } | { invitationId: string }) {
+export async function sendWorkspaceInvitation(workspaceId: string, userId: string, destination: { email: string; role: InvitedRole } | { invitationId: string }, linkOnly = false) {
   const issued = await inWorkspace(workspaceId, userId, "admin", async (tx, access) => {
     if (access.type !== "TEAM") throw teamOnly();
     const origin = appOrigin();
-    if (!origin || !emailDeliveryConfigured()) throw jsonResponse({ message: "Workspace invitation email is unavailable." }, 503);
+    if (!origin || !linkOnly && !emailDeliveryConfigured()) throw jsonResponse({ message: "Invitation email is unavailable. Create a link to share directly.", }, 503);
     const resend = "invitationId" in destination;
     const current = resend
       ? await tx.workspaceInvitation.findUnique({ where: { id: destination.invitationId, workspaceId, status: "PENDING" } })
@@ -49,6 +49,7 @@ export async function sendWorkspaceInvitation(workspaceId: string, userId: strin
 
   const link = new URL("/invitations/accept", issued.origin);
   link.hash = new URLSearchParams({ token: issued.token }).toString();
+  if (linkOnly) return { invitation: issued.invitation, link: link.href };
   const name = issued.workspaceName.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
   const role = issued.invitation.role === "EDITOR" ? "Editor" : "Viewer";
   const acceptedByProvider = await sendTransactionalEmail({ email: issued.invitation.email, name: "API Testing Studio invitee" }, {
@@ -75,11 +76,14 @@ export async function reviewWorkspaceInvitation(token: unknown, email: string) {
   const tokenHash = hashOpaqueToken(token);
   if (!tokenHash) throw invalidInvitation();
   const row = await workspaceDb().workspaceInvitation.findUnique({
-    where: { tokenHash, status: "PENDING", expiresAt: { gt: new Date() }, workspace: { type: "TEAM" } },
-    select: { email: true, role: true, workspace: { select: { name: true } } },
+    where: { tokenHash, workspace: { type: "TEAM" } },
+    select: { email: true, role: true, status: true, expiresAt: true, workspace: { select: { name: true } } },
   });
   if (!row) throw invalidInvitation();
   if (row.email !== email) throw wrongAccount();
+  if (row.status === "CANCELLED") throw jsonResponse({ message: "This invitation was revoked. Ask the workspace owner for a new link." }, 410);
+  if (row.status === "ACCEPTED") throw jsonResponse({ message: "You already accepted this invitation. Dismiss it to open your workspaces." }, 410);
+  if (row.expiresAt && row.expiresAt <= new Date()) throw jsonResponse({ message: "This invitation expired. Ask the workspace owner to resend it." }, 410);
   return { workspaceName: row.workspace.name, role: row.role };
 }
 

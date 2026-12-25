@@ -1,4 +1,4 @@
-/** Purpose: Requests cancellation for the authenticated caller's development execution. */
+/** Purpose: Requests cancellation of an execution owned by the authenticated caller and workspace. */
 
 import { cancelExecutionFor } from "@/features/playground/execution-control";
 import { isObject, playgroundJson, readPlaygroundExecution } from "@/features/playground/playground-server";
@@ -6,7 +6,11 @@ import { isObject, playgroundJson, readPlaygroundExecution } from "@/features/pl
 export async function POST(request: Request) {
   const input = await readPlaygroundExecution(request, 1024);
   if (!input.ok) return playgroundJson({ message: input.message }, input.status);
-  return isObject(input.value.data) && cancelExecutionFor(input.value.userId, input.value.data.id)
-    ? playgroundJson({ accepted: true }, 202)
-    : playgroundJson({ message: "Could not identify this execution." }, 400);
+  try {
+    return isObject(input.value.data) && await cancelExecutionFor(input.value, input.value.data.id)
+      ? playgroundJson({ accepted: true }, 202)
+      : playgroundJson({ message: "Could not identify this execution in the workspace." }, 400);
+  } catch (error) {
+    return error instanceof Response ? error : playgroundJson({ message: "Could not cancel the execution." }, 503);
+  }
 }

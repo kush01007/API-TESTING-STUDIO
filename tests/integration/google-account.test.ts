@@ -14,6 +14,7 @@ const mock = vi.hoisted(() => ({
     session: { create: vi.fn(), deleteMany: vi.fn(), findUnique: vi.fn() },
     workspace: { upsert: vi.fn() },
     workspaceMember: { upsert: vi.fn() },
+    googleLinkEvent: { create: vi.fn() },
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   },
@@ -140,13 +141,44 @@ test("signs in an existing provider subject even when Google reports a different
   expect(mock.db.user.update).not.toHaveBeenCalled();
 });
 
-test("does not link a matching password account by email", async () => {
+test("does not link an unverified password account even when the signed address matches", async () => {
   mock.db.user.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: account.id, emailVerifiedAt: null });
   await startFlow();
   expect((await finishFlow()).headers.get("Location")).toBe(`${studio}/login?google=existing`);
   expect(mock.db.user.create).not.toHaveBeenCalled();
   expect(mock.db.user.updateMany).not.toHaveBeenCalled();
   expect(mock.db.session.create).not.toHaveBeenCalled();
+});
+
+test("links an authoritative, verified match to the existing account and audits the link", async () => {
+  mock.db.user.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...account, googleSubject: null });
+  mock.db.user.updateMany.mockResolvedValue({ count: 1 });
+  await startFlow();
+  expect((await finishFlow()).headers.get("Location")).toBe(`${studio}/`);
+  expect(mock.db.user.updateMany).toHaveBeenCalledWith({ where: { id: account.id, email: account.email,
+    emailVerifiedAt: { not: null }, passwordHash: { not: null }, googleSubject: null }, data: { googleSubject: "stable-provider-id" } });
+  expect(mock.db.googleLinkEvent.create).toHaveBeenCalledWith({ data: { userId: account.id, method: "automatic" } });
+  expect(mock.db.session.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ userId: account.id }) }));
+  expect(mock.db.user.create).not.toHaveBeenCalled();
+});
+
+test.each(["third-party email", "different subject"])("requires proof or rejects ambiguous Google links (%s)", async (scenario) => {
+  if (scenario === "third-party email") claimsOverride = { email: "someone@example.test" };
+  mock.db.user.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...account, email: claimsOverride.email ?? account.email,
+    googleSubject: scenario === "different subject" ? "different-google-subject" : null });
+  await startFlow();
+  expect((await finishFlow()).headers.get("Location")).toBe(`${studio}/login?google=existing`);
+  expect(mock.db.user.updateMany).not.toHaveBeenCalled();
+  expect(mock.db.session.create).not.toHaveBeenCalled();
+});
+
+test("a concurrent same-subject link creates only one audit event", async () => {
+  mock.db.user.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...account, googleSubject: null }).mockResolvedValueOnce({ id: account.id });
+  mock.db.user.updateMany.mockResolvedValue({ count: 0 });
+  await startFlow();
+  expect((await finishFlow()).headers.get("Location")).toBe(`${studio}/`);
+  expect(mock.db.user.findUnique).toHaveBeenLastCalledWith({ where: { id: account.id, googleSubject: "stable-provider-id" }, select: { id: true } });
+  expect(mock.db.googleLinkEvent.create).not.toHaveBeenCalled();
 });
 
 test("requires a verified active session, the password and the same verified address to link Google", async () => {

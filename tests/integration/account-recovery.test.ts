@@ -229,6 +229,23 @@ test("resets password once and revokes all sessions while rejecting expired and 
   expect(mock.db.session.deleteMany).toHaveBeenCalledTimes(1);
 });
 
+test("restricts first password setup to the verified account that owns the separate token", async () => {
+  const token = newOpaqueToken();
+  const input = { token, setup: true, password, confirmPassword: password };
+  expect((await reset(request(input))).status).toBe(401);
+  signedIn(new Date());
+  mock.db.accountToken.findUnique.mockResolvedValue({ userId: "another-user", email: owner.email, tokenHash: hashOpaqueToken(token) });
+  expect((await reset(request(input))).status).toBe(400);
+  expect(mock.db.user.updateMany).not.toHaveBeenCalled();
+  mock.db.accountToken.findUnique.mockResolvedValue({ userId: owner.id, email: owner.email, tokenHash: hashOpaqueToken(token) });
+  expect((await reset(request(input))).status).toBe(200);
+  expect(mock.db.accountToken.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ purpose: "PASSWORD_SETUP" }) }));
+  expect(mock.db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
+    id: owner.id, email: owner.email, passwordHash: null, googleSubject: { not: null }, emailVerifiedAt: { not: null },
+  } }));
+  expect(mock.db.session.deleteMany).toHaveBeenCalledWith({ where: { userId: owner.id } });
+});
+
 test("rejects recovery for a Google-only account even if a stale reset token exists", async () => {
   const token = newOpaqueToken();
   mock.db.accountToken.findUnique.mockResolvedValue({ userId: owner.id, email: owner.email, tokenHash: hashOpaqueToken(token) });
