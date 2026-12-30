@@ -1,6 +1,6 @@
 {
   "name": "api-testing-studio-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Run saved API Testing Studio tests and workflows from terminals and CI.",
   "type": "module",
   "engines": { "node": ">=22" },

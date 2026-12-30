@@ -1,6 +1,7 @@
 /** Purpose: Provides the searchable resource tree and open request tabs. */
 
-import { useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { explorerWindow, rowHeight } from "./explorer-window";
 import { ChevronDown, ChevronRight, FilePlus, FileText, Folder, FolderOpen, FolderPlus, Folders, Plus, X } from "lucide-react";
 import { Button, MethodTag } from "@/features/playground/workspace-controls";
 import { ActionMenu, type MenuAction } from "./action-menu";
@@ -37,7 +38,13 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
   const tree = useRef<HTMLDivElement>(null);
   const contextTrigger = useRef<HTMLDivElement>(null);
   const isOpen = (id: string) => query ? filter.query !== query || !filter.closed.has(id) : !collapsed.has(id);
-  const rows = project ? visibleExplorerRows(project, query, isOpen) : [];
+  const [viewport, setViewport] = useState({ top: 0, height: 720 });
+  const [focused, setFocused] = useState<string>();
+  const rows = useMemo(() => project ? visibleExplorerRows(project, query, (id) =>
+    query ? filter.query !== query || !filter.closed.has(id) : !collapsed.has(id)) : [], [project, query, filter, collapsed]);
+  const pinned = naming && "id" in naming ? naming.id : focused;
+  const windowed = useMemo(() => explorerWindow(rows, viewport.top, viewport.height, pinned), [rows, viewport, pinned]);
+  const positions = useMemo(() => new Map(rows.map((row, index) => [row.id, index])), [rows]);
   const ordered = rows.filter((row) => row.kind === "folder" ? !row.item.pending : !row.item.draft.pending)
     .map(({ kind, id }) => ({ kind, id }));
   const activeParent = rows.find(({ id }) => id === active)?.parentId;
@@ -63,13 +70,36 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
   }
 
   useLayoutEffect(() => {
+    const node = tree.current;
+    if (!node) return;
+    const observer = new ResizeObserver(() => setViewport({ height: node.clientHeight, top: node.scrollTop }));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  const revealRow = useCallback((id: string, focus = false) => {
+    const node = tree.current;
+    const index = positions.get(id);
+    if (!node || index === undefined) return;
+    const y = rowHeight * (index + 1) + 3;
+    if (y < node.scrollTop) node.scrollTop = y;
+    else if (y + rowHeight > node.scrollTop + node.clientHeight) node.scrollTop = y + rowHeight - node.clientHeight;
+    setViewport({ top: node.scrollTop, height: node.clientHeight });
+    if (focus) {
+      setFocused(id);
+      requestAnimationFrame(() => document.getElementById("dp-resource-" + id)?.focus({ preventScroll: true }));
+    }
+  }, [positions]);
+
+  useLayoutEffect(() => {
     const revealed = createdFolder ?? active;
     if (!revealed) return;
+    if (rows.length > 100) { revealRow(revealed); return; }
     const row = document.getElementById(`dp-resource-${revealed}`);
     if (row && tree.current?.contains(row) && row.getClientRects().length) {
       row.scrollIntoView({ block: "nearest" });
     }
-  }, [active, createdFolder, selectionVersion]);
+  }, [active, createdFolder, selectionVersion, rows.length, revealRow]);
 
   function toggleFolder(id: string) {
     if (!query) { toggle(id); return; }
@@ -137,11 +167,13 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
       else renameProject();
     } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
       event.preventDefault();
-      const nodes = Array.from(tree.current?.querySelectorAll<HTMLButtonElement>("button.dp-tree-resource:enabled") ?? []);
-      const current = nodes.indexOf(event.currentTarget);
-      const index = event.key === "Home" ? 0 : event.key === "End" ? nodes.length - 1 :
-        event.key === "ArrowDown" ? Math.min(current + 1, nodes.length - 1) : Math.max(current - 1, 0);
-      nodes[index]?.focus();
+      const current = resource ? ordered.findIndex(({ id }) => id === resource.id) : -1;
+      const index = event.key === "Home" ? -1 : event.key === "End" ? ordered.length - 1 :
+        event.key === "ArrowDown" ? Math.min(current + 1, ordered.length - 1) : Math.max(current - 1, -1);
+      const next = ordered[index]?.id;
+      if (!next) document.getElementById("dp-resource-" + project?.id)?.focus();
+      else if (rows.length > 100) revealRow(next, true);
+      else document.getElementById("dp-resource-" + next)?.focus();
     }
   }
 
@@ -223,9 +255,35 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
         </>}
       </div>
       {open && inlineCreation(id, depth + 1)}
-      {open && childrenByParent.get(id)?.map(renderRow)}
+      {open && renderChildren(id)}
     </div>;
   }
+  function renderChildren(parentId: string | null) {
+    const children = childrenByParent.get(parentId);
+    if (!children) return null;
+    if (rows.length <= 100) return children.map(renderRow);
+    const elements: ReactNode[] = [];
+    let skipped = 0;
+    function spacer(key: string) {
+      if (!skipped) return;
+      elements.push(<div key={"space:" + key} aria-hidden="true" style={{ height: skipped * rowHeight }} />);
+      skipped = 0;
+    }
+    for (const row of children) {
+      const index = positions.get(row.id)!;
+      if (index >= windowed.start && index < windowed.end || row.id === pinned || windowed.parents.has(row.id)) {
+        spacer(row.id);
+        elements.push(renderRow(row));
+      } else {
+        let end = index + 1;
+        while (end < rows.length && rows[end].depth > row.depth) end++;
+        skipped += end - index;
+      }
+    }
+    spacer("end");
+    return elements;
+  }
+
   const total = countExplorerResources(project?.folders ?? [], project?.requests?.length);
   const projectOpen = project && isOpen(project.id);
   const pendingCreatedFolder = !override && createdFolder && rows.some((row) => row.kind === "folder" && row.id === createdFolder && row.item.pending);
@@ -241,7 +299,12 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
       <ActionMenu label="Explorer more actions" actions={explorerActions} />
     </div></div>
     <div className="dp-explorer-search"><SearchField label="Find requests" value={search} onChange={setSearch} shortcut="Ctrl K" /></div>
-    <div className="dp-tree" ref={tree} onClick={(event) => {
+    <div className="dp-tree" ref={tree} onScroll={(event) => {
+      const node = event.currentTarget;
+      if (rows.length > 100) setViewport({ top: node.scrollTop, height: node.clientHeight });
+    }} onFocusCapture={(event) => setFocused(event.target.closest<HTMLElement>("[data-resource-id]")?.dataset.resourceId)}
+      onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined); }}
+      onClick={(event) => {
       if (event.target instanceof Element && !event.target.closest(".dp-tree-row, button, input, form, [role=menu]")) clearSelection();
     }} onDragEnd={() => setDropTarget(undefined)}
       {...(project ? destination(project.id, null) : {})}
@@ -291,7 +354,7 @@ export function Explorer<T extends ExplorerRequest>({ canEdit = true, project, a
           </>}
         </div>
         {projectOpen && inlineCreation(null, 1)}
-        {childrenByParent.get(null)?.map(renderRow)}
+        {renderChildren(null)}
         {projectOpen && !rows.length && !naming && <Blank title={query ? "No matching requests" : "No requests or folders yet"}
           action={(query || canEdit) && <Button variant="quiet" onClick={() => query ? setSearch("") : startNaming({ kind: "new-folder" })}>
             {query ? "Clear search" : "New folder"}</Button>}>

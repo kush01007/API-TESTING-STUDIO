@@ -143,7 +143,9 @@ export async function repositoryAction(data: Record<string, unknown>, token: str
   const tree = object(await get(root + "/git/trees/" + sha + "?recursive=1", 3 * 1024 * 1024));
   if (tree.truncated || !Array.isArray(tree.tree)) throw new WorkspaceInputError("Repository tree is too large. Upload selected files instead.");
   const entries = tree.tree.map(object).filter((item) => item.type === "blob" && ["100644", "100755"].includes(String(item.mode)) &&
-    typeof item.path === "string" && allowedSource(item.path) && (!directory || item.path.startsWith(directory + "/")) &&
+    typeof item.path === "string" && (data.contract === true
+      ? /\.(json|ya?ml)$/i.test(item.path) && allowedSource(item.path.replace(/\.(json|ya?ml)$/i, ".ts"))
+      : allowedSource(item.path)) && (!directory || item.path.startsWith(directory + "/")) &&
     typeof item.size === "number" && item.size > 0 && item.size <= sourceLimits.file);
   if (data.action === "tree") return { revision: sha, paths: entries.slice(0, 500).map(({ path }) => path), limited: entries.length > 500 };
   if (data.action !== "files" || !Array.isArray(data.paths) || !data.paths.length || data.paths.length > sourceLimits.files) throw new WorkspaceInputError("Select up to 40 source files.");
@@ -156,7 +158,8 @@ export async function repositoryAction(data: Record<string, unknown>, token: str
     if (blob.encoding !== "base64" || typeof blob.content !== "string" || blob.sha !== entry.sha) throw new WorkspaceInputError("GitHub could not supply this source file.");
     const bytes = Buffer.from(blob.content, "base64");
     if (bytes.length !== entry.size) throw new WorkspaceInputError("The source file size changed.");
-    files.push(sourceText(String(path), bytes));
+    const input = sourceText(data.contract === true ? String(path).replace(/\.(json|ya?ml)$/i, ".ts") : String(path), bytes);
+    files.push({ ...input, path: String(path) });
   }
   return { files, revision: sha };
 }

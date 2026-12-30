@@ -11,7 +11,7 @@ import { Blank, Dialog, SearchField } from "./controls";
 const ScheduleDurationChart = dynamic(() => import("./analytics-charts").then(({ ScheduleDurationChart }) => ScheduleDurationChart), { ssr: false });
 
 type Option = { id: string; name: string };
-type Catalog = Record<ScheduleKind | "environments", Option[]> & { owner: boolean };
+type Catalog = Record<ScheduleKind | "environments" | "agents", Option[]> & { owner: boolean };
 type Listing = { items: ScheduleItem[]; page: number; count: number; pageSize: number; workerReady: boolean;
   metrics: { active: number; paused: number; running: number; failed: number } };
 type Detail = { schedule: ScheduleItem; runs: ScheduleOccurrence[]; upcoming: string[]; passRate: number | null; consecutiveFailures: number };
@@ -157,6 +157,7 @@ export function SchedulesView({ workspaceId, projectId, canEdit, owner, initialT
             <div><dt>Target</dt><dd>{active.schedule.targetName}</dd></div><div><dt>Environment</dt><dd>{active.schedule.environmentName || "None"}</dd></div>
             <div><dt>Frequency</dt><dd>{frequency(active.schedule)}</dd></div><div><dt>Next run</dt><dd>{time(active.schedule.nextRunAt, active.schedule.timezone)}</dd></div>
             <div><dt>Missed runs</dt><dd>{active.schedule.missedPolicy === "latest" ? "Run the latest missed occurrence" : "Skip outdated occurrences"}</dd></div>
+            <div><dt>Execution</dt><dd>{active.schedule.localDeviceId ? "Local Agent" : "Cloud"}</dd></div>
             <div><dt>Overlap / retries</dt><dd>Skip overlapping runs · {active.schedule.retries} retries</dd></div>
             <div><dt>Success rate</dt><dd>{active.passRate === null ? "—" : `${active.passRate.toFixed(1)}%`}</dd></div>
             <div><dt>Consecutive failures</dt><dd>{active.consecutiveFailures}</dd></div>
@@ -200,6 +201,7 @@ function ScheduleForm({ workspaceId, projectId, target, row, pending, error, clo
   const [kind, setKind] = useState<ScheduleKind>(row?.targetKind ?? target?.kind ?? "requests");
   const [targetId, setTargetId] = useState(row?.targetId ?? target?.id ?? "");
   const [environmentId, setEnvironment] = useState(row?.environmentId ?? "");
+  const [device, setDevice] = useState(row?.localDeviceId ?? "");
   const [cadence, setCadence] = useState(row?.cadence ?? "interval");
   const [interval, setIntervalText] = useState(String(row?.intervalMinutes ?? 60));
   const [unit, setUnit] = useState("1");
@@ -231,7 +233,7 @@ function ScheduleForm({ workspaceId, projectId, target, row, pending, error, clo
   function submit(event: FormEvent) {
     event.preventDefault();
     save({ action: row ? "edit" : "create", id: row?.id, revision: row?.revision, name, targetId, targetKind: kind,
-      environmentId: environmentId || null, allowWrites, retries: Number(retries), ...fields });
+      environmentId: environmentId || null, localDeviceId: device || null, allowWrites, retries: Number(retries), ...fields });
   }
   return <Dialog title={row ? "Edit schedule" : "Create schedule"} close={close} locked={pending} restoreFocus>
     <form className="dp-schedule-dialog" onSubmit={submit} onChange={() => setUpcoming(undefined)}>
@@ -243,6 +245,12 @@ function ScheduleForm({ workspaceId, projectId, target, row, pending, error, clo
         <label className="dp-field">Saved target<select aria-label="Saved target" className="studio-control" required value={targetId} onChange={(event) => setTargetId(event.target.value)}>
           <option value="">Choose a target</option>{targetId && !catalog?.[kind].some(({ id }) => id === targetId) && <option value={targetId}>{row?.targetName ?? target?.name ?? "Selected target"}</option>}
           {catalog?.[kind].map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="dp-field">Execution<select aria-label="Schedule execution" className="studio-control" value={device}
+          onChange={(event) => { setDevice(event.target.value); if (event.target.value) setRetries("0"); }}>
+          <option value="">Cloud</option>
+          {device && !catalog?.agents?.some(({ id }) => id === device) && <option value={device}>Unavailable Local Agent</option>}
+          {catalog?.agents?.map(({ id, name }) => <option value={id} key={id}>Local · {name}</option>)}
+        </select></label>
         <label className="dp-field">Environment<select aria-label="Schedule environment" className="studio-control" value={environmentId} onChange={(event) => setEnvironment(event.target.value)}>
           <option value="">No environment</option>{environmentId && !catalog?.environments.some(({ id }) => id === environmentId) && <option value={environmentId}>{row?.environmentName ?? "Selected environment"}</option>}
           {catalog?.environments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
@@ -257,7 +265,7 @@ function ScheduleForm({ workspaceId, projectId, target, row, pending, error, clo
         <label className="dp-field">Ends (UTC)<input className="studio-control" type="date" value={ends} onChange={(event) => setEnds(event.target.value)} /></label>
         <label className="dp-field">Missed runs<select aria-label="Missed runs" className="studio-control" value={policy} onChange={(event) => setPolicy(event.target.value as "skip" | "latest")}>
           <option value="skip">Skip outdated occurrences</option><option value="latest">Run only the latest missed occurrence</option></select></label>
-        <label className="dp-field">Retries<select aria-label="Schedule retries" className="studio-control" value={retries} onChange={(event) => setRetries(event.target.value)}>
+        <label className="dp-field">Retries<select aria-label="Schedule retries" className="studio-control" disabled={!!device} value={retries} onChange={(event) => setRetries(event.target.value)}>
           {[0, 1, 2].map((value) => <option key={value}>{value}</option>)}</select></label>
       </div>
       <p className="dp-help-line">Overlapping runs are skipped. Retries are limited to read-only targets.</p>

@@ -7,7 +7,10 @@ on:
       definition: {type: string, required: true}
       project: {type: string, required: true}
       environment: {type: string, default: ""}
+      device: {type: string, default: ""}
       case: {type: string, default: ""}
+      contracts: {type: boolean, default: false}
+      breaking: {type: boolean, default: false}
       timeout: {type: number, default: 600}
       allow-failure: {type: boolean, default: false}
       server: {type: string, required: true}
@@ -35,9 +38,11 @@ jobs:
         shell: bash
         env:
           STUDIO_CLI_TARBALL: ${{ inputs.cli-tarball }}
+          STUDIO_DEVICE: ${{ inputs.device }}
           STUDIO_CLI_SHA256: ${{ inputs.cli-sha256 }}
         run: |
           if [[ -z "$STUDIO_CLI_TARBALL" && -z "$STUDIO_CLI_SHA256" ]]; then
+            [[ -z "$STUDIO_DEVICE" ]]
             npm install --global --ignore-scripts api-testing-studio-cli@0.1.0
           else
             [[ "$STUDIO_CLI_TARBALL" == https://* && "$STUDIO_CLI_SHA256" =~ ^[a-f0-9]{64}$ ]]
@@ -53,15 +58,21 @@ jobs:
           STUDIO_TOKEN: ${{ secrets.studio-token }}
           STUDIO_SERVER: ${{ inputs.server }}
           STUDIO_PROJECT: ${{ inputs.project }}
+          STUDIO_DEVICE: ${{ inputs.device }}
           STUDIO_ENVIRONMENT: ${{ inputs.environment }}
           STUDIO_KIND: ${{ inputs.kind }}
           STUDIO_DEFINITION: ${{ inputs.definition }}
           STUDIO_CASE: ${{ inputs.case }}
           STUDIO_TIMEOUT: ${{ inputs.timeout }}
+          STUDIO_VALIDATE_CONTRACTS: ${{ inputs.contracts }}
+          STUDIO_CHECK_BREAKING: ${{ inputs.breaking }}
         run: |
           cd "$RUNNER_TEMP"
           args=(run "$STUDIO_KIND" --id "$STUDIO_DEFINITION" --json-out studio.json --junit-out studio.xml)
+          if [[ "$STUDIO_CHECK_BREAKING" == true ]]; then studio contracts --fail-breaking > studio-contracts.json; fi
+          if [[ "$STUDIO_VALIDATE_CONTRACTS" == true ]]; then args+=(--contracts); fi
           if [[ -n "$STUDIO_CASE" ]]; then args+=(--case "$STUDIO_CASE"); fi
+          if [[ -n "$STUDIO_DEVICE" ]]; then args+=(--device "$STUDIO_DEVICE"); fi
           if [[ -z "$STUDIO_ENVIRONMENT" ]]; then unset STUDIO_ENVIRONMENT; fi
           studio "${args[@]}"
       - name: Upload Studio reports
@@ -71,5 +82,6 @@ jobs:
           name: studio-execution
           path: |
             ${{ runner.temp }}/studio.json
+            ${{ runner.temp }}/studio-contracts.json
             ${{ runner.temp }}/studio.xml
           if-no-files-found: ignore

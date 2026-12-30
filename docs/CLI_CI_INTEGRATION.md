@@ -2,7 +2,7 @@
 
 ## Install and authenticate
 
-Use Node.js 22 or newer. From the repository, run `npm run cli:build`, then `npm pack ./packages/cli`. Install the resulting archive via `npm install --global ./api-testing-studio-cli-0.1.0.tgz`. For GitHub Actions, make the versioned package available from your approved npm registry or host the archive at an HTTPS release URL. Set repository variables `STUDIO_CLI_TARBALL` and `STUDIO_CLI_SHA256` together to use a digest-verified archive.
+Use Node.js 22 or newer. From the repository, run `npm run cli:build`, then `npm pack ./packages/cli`. Install the resulting archive via `npm install --global ./api-testing-studio-cli-0.2.0.tgz`. For GitHub Actions, make the versioned package available from your approved npm registry or host the archive at an HTTPS release URL. Set repository variables `STUDIO_CLI_TARBALL` and `STUDIO_CLI_SHA256` together to use a digest-verified archive.
 
 In Workbench, open **Manage → Access tokens**, choose a project, then select Read or Read and execute. A personal token acts with the account's current workspace permissions. A team Owner can issue an independent workspace automation token. Workspace automation tokens belong to the workspace even when the issuer leaves. Rotation revokes the old value and reveals a replacement once. The database stores the token hash, prefix, expiry, usage and administrative audit events. The Workbench signed-in session cannot be replaced by a bearer token for account administration.
 
@@ -42,6 +42,8 @@ Runtime overrides use `STUDIO_OVERRIDES_JSON`. Specify an environment, and suppl
 ## GitHub Actions
 
 Use **Manage → Integrations** to select a project, definition and optional environment or test case. Enter the repository that distributes the reusable workflow and its full commit SHA. Add `STUDIO_TOKEN` to GitHub Actions secrets and set `STUDIO_SERVER` as a repository variable. Save the generated caller under `.github/workflows/`. The first-party Actions dependencies and the reusable workflow references are pinned. Trusted same-repository pull requests can opt in. Forks and `pull_request_target` are excluded, and the workflow runs without checking out repository code. Configure protected branch and workflow review policies in the consuming repository. Run logs, summaries and JSON/JUnit artifacts are available after a job runs. Reported repository, branch, commit and run metadata are client assertions only. [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use)
+
+For private API access, use a personal project credential and a scoped headless device. See [Local Agent setup](LOCAL_AGENT.md) for `--device`, runner permissions and the verified tarball requirements.
 
 For local CI-style execution, install the tarball in an isolated directory, supply `STUDIO_SERVER` and `STUDIO_TOKEN` through the process environment, then run the same `studio run` command. `tests/live/cli-ci.mjs` exercises this with a disposable workspace. The package and GitHub workflow still require an approved release to become publicly installable.
 

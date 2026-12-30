@@ -7,12 +7,16 @@ import type { EnvironmentScope } from "@/features/workspace/environment-data";
 import type { RequestInspection } from "@/engine/types/response.types";
 import { Button, LoadingState, Notice } from "@/features/playground/workspace-controls";
 import { Dialog } from "./controls";
+import { useAgent } from "./local-agents";
 import { pathParameters } from "./request-panel-data";
 import { InspectionDetails } from "./response-panel";
 
 export function RequestInspector({ draft, workspaceId, environment, close }: {
   draft: RequestDraft; workspaceId?: string; environment?: EnvironmentScope; close: () => void;
 }) {
+  const agent = useAgent();
+  const device = agent?.local ? agent.selection : undefined;
+  const targetProject = agent?.headers["x-studio-history-project"];
   const [refresh, setRefresh] = useState(0);
   const [answer, setAnswer] = useState<{ inspection?: RequestInspection; message?: string; variables?: RequestInspection["variables"] }>();
   const project = environment?.projectId;
@@ -25,7 +29,7 @@ export function RequestInspector({ draft, workspaceId, environment, close }: {
         const config = buildRequestDraft(draft);
         const reply = await fetch("/api/playground/inspect", {
           method: "POST", body: JSON.stringify(config), signal: controller.signal,
-          headers: playgroundHeaders(workspaceId, project && environmentId ? { projectId: project, environmentId, revision } : undefined),
+          headers: { ...playgroundHeaders(workspaceId, project && environmentId ? { projectId: project, environmentId, revision } : undefined), ...(device && { "x-studio-device": device, "x-studio-history-project": targetProject ?? "" }) },
         });
         const data = await reply.json();
         if (!controller.signal.aborted) setAnswer(data);
@@ -35,7 +39,7 @@ export function RequestInspector({ draft, workspaceId, environment, close }: {
     }
     void load();
     return () => controller.abort();
-  }, [draft, workspaceId, project, environmentId, revision, refresh]);
+  }, [draft, workspaceId, project, environmentId, revision, refresh, device, targetProject]);
 
   return <Dialog title="Resolved request" description="Configuration preview only. No API request was sent. Values that contain credentials are redacted."
     close={close} restoreFocus>

@@ -2,30 +2,31 @@
 
 "use client";
 
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Activity, ArrowRight, Braces, CalendarClock, ChartColumnIncreasing, ChevronRight, CircleHelp, FlaskConical, GitBranch, Globe2, History, LayoutGrid, Moon, PanelLeftOpen, Plus, Settings2, ShieldCheck, Sparkles, Sun, Upload, Waypoints, Workflow } from "lucide-react";
 import type { ScheduleTarget } from "@/features/workspace/schedule-data";
 import type { AssistantAttachment, ReferenceKind } from "@/ai/assistant-data";
 import { AccountSettings } from "@/features/account/account-settings";
-import { ManagementView } from "./management-view";
+
 import type { CiSetup } from "./ci-settings";
 import { AccountMenu } from "@/features/account/account-menu";
 import { Button, Dropdown, LoadingState, Notice, SuccessFeedback } from "@/features/playground/workspace-controls";
 import { chooseTheme, currentTheme, subscribeToTheme, type ThemePreference } from "@/features/playground/workspace-theme";
 import { buildRequestDraft, exampleBody, newRequestDraft, registrationUrl, RequestDraftError, serializeRequestDraft, type RequestDraft } from "@/features/playground/request-draft";
-import { PlaygroundWorkflow, type WorkflowDraftActions } from "./workflow-view";
+import type { WorkflowDraftActions } from "./workflow-view";
 import { REGRESSION_EXAMPLE_URL } from "@/features/playground/playground-regression";
-import { OpenApiImport, importedRequestValues } from "./openapi-import";
-import { SourceImport } from "./source-import";
-import { PostmanImport } from "./postman-import";
-import { CurlImport } from "./curl-import";
-import { AiTesting } from "./ai-testing";
+import { importedRequestValues } from "@/lib/imports/imported-request-values";
+
+
+
+
 import { AssistantEntryContext, type AssistantEntry } from "./assistant-entry";
-import { AssistantPanel } from "./assistant-panel";
+
 import { ScheduleEntryContext } from "./schedule-entry";
-import { SchedulesView } from "./schedules-view";
-import { MonitoringView } from "./monitoring-view";
+
+
 import { NotificationBell, NotificationCenter } from "./notification-center";
 import type { AlertEvent, AlertTarget } from "@/features/workspace/notification-data";
 import { MonitorEntryContext } from "./monitor-entry";
@@ -53,18 +54,23 @@ import { explorerFolderPath } from "./explorer-tree";
 import { WorkbenchProjects } from "./workbench-projects";
 import { isRequestTool, WorkbenchRequestTools } from "./request-tools";
 import { RequestEditor } from "./request-editor";
-import { HistoryView } from "./history-view";
-import { AnalyticsView } from "./analytics-view";
+import { AgentContext, AgentDialogs, useAgents } from "./local-agents";
+
+
+
+import { ContractButton, ContractsContext, type ContractEntry } from "./contract-entry";
 import { RequestUtilityPanel, type UtilityTab } from "./request-utility";
 import { catalogRequestLocation, requestFolder, saveLocatedRequest } from "./request-location";
 import { useSavedTabRestore } from "./saved-tab-restore";
+import { accountChange, checkAccountState, clearRecovery, clearWorkspaceState, saveRecovery } from "./draft-storage";
+import { recoverySnapshot } from "./draft-recovery";
 import type { MenuAction } from "./action-menu";
 import type { EditorIssue, PanelLayout } from "./request-panels";
 import { changeDraft, draftKey, editorSessions, isDirty, receiveReply, renamePersistedTab, reorderRequestTabs, replyIsStale, restoreSafeDrafts, safeDraftReferences, saveSnapshot, tabFromSaved, type RequestTab } from "./request-tabs";
 import "./workbench.css";
 
 type User = Parameters<typeof AccountMenu>[0]["user"];
-type WorkbenchSection = WorkspaceSection | HistorySection | "assertions" | "account" | "schedules" | "monitoring";
+type WorkbenchSection = WorkspaceSection | HistorySection | "assertions" | "account" | "schedules" | "monitoring" | "contracts";
 type Settings = Pick<Parameters<typeof AccountSettings>[0], "account" | "googleEnabled" | "notice">;
 type Entry = {
   user: User; development: boolean; initialWorkspaces: WorkspaceSummary[]; initialWorkspace?: WorkspaceSummary;
@@ -80,6 +86,24 @@ type ExplorerFolderModel = Omit<CollectionSummary, "requests" | "children"> & {
   requests: { id: string; draft: { name: string; method: string | null; url?: string; incomplete?: boolean; pending?: boolean } }[];
   children: ExplorerFolderModel[];
 };
+
+function PanelLoading() {
+  return <div className="dp-blank"><LoadingState>Loading panel…</LoadingState></div>;
+}
+
+const ManagementView = dynamic(() => import("./management-view").then((module) => module.ManagementView), { loading: PanelLoading });
+const PlaygroundWorkflow = dynamic(() => import("./workflow-view").then((module) => module.PlaygroundWorkflow), { loading: PanelLoading });
+const OpenApiImport = dynamic(() => import("./openapi-import").then((module) => module.OpenApiImport), { loading: PanelLoading });
+const SourceImport = dynamic(() => import("./source-import").then((module) => module.SourceImport), { loading: PanelLoading });
+const PostmanImport = dynamic(() => import("./postman-import").then((module) => module.PostmanImport), { loading: PanelLoading });
+const CurlImport = dynamic(() => import("./curl-import").then((module) => module.CurlImport), { loading: PanelLoading });
+const AiTesting = dynamic(() => import("./ai-testing").then((module) => module.AiTesting), { loading: PanelLoading });
+const AssistantPanel = dynamic(() => import("./assistant-panel").then((module) => module.AssistantPanel), { loading: PanelLoading });
+const SchedulesView = dynamic(() => import("./schedules-view").then((module) => module.SchedulesView), { loading: PanelLoading });
+const MonitoringView = dynamic(() => import("./monitoring-view").then((module) => module.MonitoringView), { loading: PanelLoading });
+const HistoryView = dynamic(() => import("./history-view").then((module) => module.HistoryView), { loading: PanelLoading });
+const AnalyticsView = dynamic(() => import("./analytics-view").then((module) => module.AnalyticsView), { loading: PanelLoading });
+const ContractsView = dynamic(() => import("./contracts-view").then((module) => module.ContractsView), { loading: PanelLoading });
 
 function flattenCollections(folders: ProjectSummary["collections"]): ProjectSummary["collections"] {
   return folders.flatMap((folder) => [folder, ...flattenCollections(folder.children)]);
@@ -123,6 +147,36 @@ export function Workbench(props: Entry) {
   const refreshing = useRef(false);
   const selectedRef = useRef(selected);
   const workspace = workspaces.find(({ id }) => id === selected);
+  const locationKey = "studio.workbench:" + props.user.id + ".lastLocation";
+  useEffect(() => { checkAccountState(props.user.id); }, [props.user.id]);
+  useEffect(() => {
+    const refreshAccount = (event: StorageEvent) => {
+      if (event.key === accountChange) window.location.reload();
+    };
+    const revalidate = (event: PageTransitionEvent) => { if (event.persisted) window.location.reload(); };
+    window.addEventListener("storage", refreshAccount);
+    window.addEventListener("pageshow", revalidate);
+    return () => {
+      window.removeEventListener("storage", refreshAccount);
+      window.removeEventListener("pageshow", revalidate);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (props.initialError || location.search || location.hash) return;
+    try {
+      const last = JSON.parse(localStorage.getItem(locationKey) ?? "null");
+      if (!props.initialWorkspaces.some(({ id }) => id === last?.workspace)) return;
+      const project = typeof last.project === "string" && /^[a-f0-9-]{36}$/i.test(last.project) ? last.project : undefined;
+      queueMicrotask(() => {
+        if (location.search || location.hash) return;
+        selectedRef.current = last.workspace;
+        setSelected(last.workspace);
+        setLanding({ id: last.workspace, project });
+        history.replaceState(null, "", workspaceLocation(new URL(location.href), last.workspace, project, project ? "request" : "projects"));
+      });
+    } catch { /* The server-selected workspace remains available. */ }
+  }, [locationKey, props.initialWorkspaces, props.initialError]);
   async function refresh() {
     if (refreshing.current) return;
     refreshing.current = true;
@@ -131,6 +185,7 @@ export function Workbench(props: Entry) {
       setWorkspaces(workspaces);
       const current = selectedRef.current;
       const removed = Boolean(current && !workspaces.some(({ id }) => id === current));
+      if (removed) void clearWorkspaceState(`studio.workbench:${props.user.id}:${current}:`);
       if (!current || removed) {
         selectedRef.current = workspaces.find(({ type }) => type === "PERSONAL")?.id;
         setSelected(selectedRef.current);
@@ -139,6 +194,7 @@ export function Workbench(props: Entry) {
     } catch (problem) {
       if (authorizationLost(problem)) {
         setWorkspaces([]);
+        void clearWorkspaceState(`studio.workbench:${props.user.id}:`);
         if (problem instanceof WorkspaceRequestError && problem.status === 401) window.location.replace("/login?return=workbench");
       }
       setError(message(problem, "Could not load your workspaces."));
@@ -159,7 +215,7 @@ export function Workbench(props: Entry) {
     return () => window.removeEventListener("focus", revalidate);
   });
 
-  return <ScopedWorkbench key={props.user.id + ":" + (selected ?? "unavailable")} user={{ ...props.user, name }} account={props.account ? { ...props.account, name } : null} googleEnabled={props.googleEnabled} accountNotice={props.notice} updateName={setName} development={props.development}
+  return <ScopedWorkbench key={props.user.id + ":" + (selected ?? "unavailable") + ":" + workspace?.role} user={{ ...props.user, name }} account={props.account ? { ...props.account, name } : null} googleEnabled={props.googleEnabled} accountNotice={props.notice} updateName={setName} development={props.development}
     externalExecution={Boolean(selected && (props.publicExternalExecution || props.externalWorkspaces.includes(selected)))} redirectLimit={props.redirectLimit}
     workspace={workspace} workspaces={workspaces} initialProjectId={landing?.id === selected && landing ? landing.project : selected === props.initialWorkspace?.id && workspace?.role === props.initialWorkspace?.role ? props.initialProjectId : undefined}
     initialSection={landing && landing.id === selected ? landing.project ? "request" : "projects" : selected === props.initialWorkspace?.id && workspace?.role === props.initialWorkspace?.role ? props.initialSection : "projects"}
@@ -182,9 +238,11 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   const shell = useRef<HTMLDivElement>(null);
   const theme = useSyncExternalStore(subscribeToTheme, currentTheme, () => "system" as ThemePreference);
   const workspaceId = workspace?.id;
-  const canEdit = Boolean(workspace && canEditWorkspace(workspace.role));
-  const executionAvailable = development || externalExecution;
+  const catalog = useProjectCatalog(workspaceId, Boolean(workspaceId));
+  const canEdit = Boolean(workspace && canEditWorkspace(workspace.role) && (!catalog.role || canEditWorkspace(catalog.role)));
+  const cloudAvailable = development || externalExecution;
   const [section, setSection] = useState<WorkbenchSection>(initialSection);
+  const [contractEntry, setContractEntry] = useState<ContractEntry>();
   const [alertTarget, setAlertTarget] = useState<AlertTarget>();
   const [linkedSchedule, setLinkedSchedule] = useState("");
   const [importSource, setImportSource] = useState<"openapi" | "postman" | "curl" | "source">("openapi");
@@ -211,16 +269,30 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   const [monitorTarget, setMonitorTarget] = useState<{ projectId: string; request: { id: string; name: string } }>();
   const [historyFilters, setHistoryFilters] = useState<HistoryFilterState>();
   const [projectId, setProjectId] = useState(initialProjectId);
-  const catalog = useProjectCatalog(workspaceId, Boolean(workspaceId));
   const [projectPreview, setProjectPreview] = useState<ProjectSummary>();
   const [deniedAt, setDeniedAt] = useState<number>();
-  const scopeBlocked = !workspaceId || (deniedAt !== undefined && catalog.revision <= deniedAt);
+  const scopeBlocked = !workspaceId || catalog.denied || (deniedAt !== undefined && catalog.revision <= deniedAt);
   const project = scopeBlocked ? undefined : catalog.projects?.find(({ id }) => id === projectId);
+  const revalidateMembership = useEffectEvent(refreshWorkspaces);
+  useEffect(() => {
+    if (!workspaceId || catalog.pending) return;
+    const prefix = `studio.workbench:${user.id}:${workspaceId}:`;
+    if (catalog.denied) void clearWorkspaceState(prefix);
+    else if (catalog.role && !canEditWorkspace(catalog.role)) void clearRecovery(prefix);
+    if (catalog.denied || (catalog.role && catalog.role !== workspace?.role)) revalidateMembership();
+    else if (catalog.projects && projectId && !project) void clearWorkspaceState(prefix + projectId + ".");
+  }, [catalog.denied, catalog.pending, catalog.role, catalog.projects, workspaceId, user.id, workspace?.role, projectId, project]);
   const environments = useProjectEnvironments(workspaceId, scopeBlocked ? undefined : projectId);
   const scopedEnvironment = project && environments.active ? { projectId: project.id, environmentId: environments.active.id, revision: environments.active.updatedAt } : undefined;
-  const [visitedProjects, setVisitedProjects] = useState(() => new Set(initialProjectId ? [initialProjectId] : []));
+  const [visitedWorkflows, setVisitedWorkflows] = useState(() => new Set(initialSection === "chains" && initialProjectId ? [initialProjectId] : []));
+  const [visitedImports, setVisitedImports] = useState(() => new Set(initialSection === "openapi" && initialProjectId ? [initialProjectId] : []));
+  const pendingSteps = useRef(new Map<string, Parameters<WorkflowDraftActions["appendRequest"]>[]>());
+  const [visitedTools, setVisitedTools] = useState<Set<string>>(() => new Set());
   const chains = useRef(new Map<string, WorkflowDraftActions>());
-  const environmentKey = environments.summary ? `${environments.summary.id}/${environments.summary.updatedAt}` : "";
+  const agents = useAgents(workspaceId, projectId, `workbench:${user.id}:${workspaceId ?? "none"}:${projectId ?? "none"}`,
+    ["settings", "request", "tests", "assertions", "regression", "chains"].includes(section), notify);
+  const executionAvailable = agents.ready && (agents.local || cloudAvailable);
+  const environmentKey = (agents.local ? agents.selection + "/" : "") + (environments.summary ? `${environments.summary.id}/${environments.summary.updatedAt}` : "");
   const [tabs, setTabs] = useState<RequestTab[]>([]);
   const [active, setActive] = useState<Record<string, string | undefined>>({});
   const [activeVersion, setActiveVersion] = useState(0);
@@ -241,7 +313,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   const [collapsedIds, setCollapsedIds] = useLayoutPreference("collapsedFolders", [],
     (value) => Array.isArray(value) && value.length <= 500 && value.every((id) => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id)),
     layoutScope);
-  const collapsed = new Set(collapsedIds);
+  const collapsed = useMemo(() => new Set(collapsedIds), [collapsedIds]);
   function setCollapsed(update: Set<string> | ((before: Set<string>) => Set<string>)) {
     const next = typeof update === "function" ? update(new Set(collapsedIds)) : update;
     if (next.size !== collapsedIds.length || collapsedIds.some((id) => !next.has(id))) setCollapsedIds([...next]);
@@ -270,6 +342,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     if (!project || !workspaceId) return;
     const key = "studio.workbench:" + user.id + ".recentProjects";
     try {
+      localStorage.setItem("studio.workbench:" + user.id + ".lastLocation", JSON.stringify({ workspace: workspaceId, project: project.id }));
       const prior = JSON.parse(sessionStorage.getItem(key) ?? "[]");
       const ids = Array.isArray(prior) ? prior.filter((id) => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id) && id !== project.id) : [];
       sessionStorage.setItem(key, JSON.stringify([project.id, ...ids].slice(0, 8)));
@@ -298,9 +371,13 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     const folderId = location ?? undefined;
     return [folderId === tab.folderId ? tab : { ...tab, folderId }];
   }), [tabs, scopeBlocked, workspaceId, catalog.projects, canEdit]);
-  const currentTabs = accessible.filter((tab) => tab.projectId === project?.id);
+  const currentTabs = useMemo(() => accessible.filter((tab) => tab.projectId === project?.id), [accessible, project?.id]);
   const activeId = project && active[project.id];
   const current = currentTabs.find(({ id }) => id === activeId) ?? (activeId ? currentTabs.at(-1) : undefined);
+  const toolInstance = section !== "request" && isRequestTool(section) ? current?.instance : undefined;
+  useEffect(() => {
+    if (toolInstance) setVisitedTools((before) => before.has(toolInstance) ? before : new Set([...before, toolInstance]));
+  }, [toolInstance]);
   const folderPath = project ? explorerFolderPath(project.collections, current
     ? current.savedId ? requestFolder(project.collections, current.savedId) : current.folderId
     : browseFolders[project.id]) : [];
@@ -349,11 +426,15 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     queuedOpen.current = undefined;
     openRead.current?.abort();
     setLoading(undefined);
-    if (id) setVisitedProjects((before) => before.has(id) ? before : new Set([...before, id]));
+    if (id && (view === "chains" || view === "openapi")) {
+      const visit = view === "chains" ? setVisitedWorkflows : setVisitedImports;
+      visit((before) => before.has(id) ? before : new Set([...before, id]));
+    }
     if (view === "settings" || view === "account") setManagementOpened(true);
     if (view === "analytics") setAnalyticsOpened(true);
       setLinkedSchedule("");
       if (view !== "settings") setAlertTarget(undefined);
+    if (view !== "contracts") setContractEntry(undefined);
     setCreatedFolder(undefined); setProjectId(id); setSection(view); setSearch(""); setNaming(undefined); setDrawerOpen(false);
     history.replaceState(null, "", workspaceLocation(new URL(location.href), workspaceId, id, view));
     return true;
@@ -374,13 +455,17 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     if (status === 404) refreshWorkspaces();
   }
 
+  function appendStep(projectId: string, step: Parameters<WorkflowDraftActions["appendRequest"]>) {
+    const chain = chains.current.get(projectId);
+    if (chain) chain.appendRequest(...step);
+    else pendingSteps.current.set(projectId, [...(pendingSteps.current.get(projectId) ?? []), step]);
+  }
+
   function addToChain() {
     if (!project || !current || !canEdit || operation.current) return;
-    const chain = chains.current.get(project.id);
-    if (!chain) return;
     try {
-      chain.appendRequest(buildRequestDraft(current.draft), current.name);
-      go("chains");
+      const request = buildRequestDraft(current.draft);
+      if (go("chains")) appendStep(project.id, [request, current.name]);
     } catch (error) {
       invalid(current, error);
       if (error instanceof RequestDraftError) go("request");
@@ -437,30 +522,41 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
   openRef.current = (id, source, ownerId) => { if (project?.id === ownerId) void open(id, project, source); };
 
   const restoredDrafts = useRef(new Set<string>());
-  const draftScope = project && workspaceId && canEdit ? `studio.workbench:${user.id}:${workspaceId}:${project.id}.templates` : undefined;
+  const draftScope = project && workspaceId && canEdit && catalog.role && !catalog.denied ? `studio.workbench:${user.id}:${workspaceId}:${project.id}.templates` : undefined;
   const restore = useSavedTabRestore({
-    accountId: user.id, workspaceId, projectId: project?.id, catalogPending: catalog.pending,
+    accountId: user.id, workspaceId, projectId: project?.id, catalogPending: catalog.pending, draftScope,
     open: { ids: currentTabs.flatMap(({ savedId }) => savedId ? [savedId] : []), activeId: current?.savedId },
-    onRestore: (restored, activeId) => {
+    onRestore: (restored, activeId, conflict) => {
+      if (conflict) report("The saved request changed. Studio opened the latest version.", true);
+      if (restored.some((tab) => tab.recovered)) report("Draft restored. Review it before saving.");
       if (draftScope && project && !restoredDrafts.current.has(draftScope)) {
         restoredDrafts.current.add(draftScope);
         try {
           const templates = restoreSafeDrafts(JSON.parse(sessionStorage.getItem(draftScope) ?? "[]"), project.id);
-          restored = [...restored, ...templates];
+          if (!restored.some((tab) => tab.recovered)) restored = [...restored, ...templates];
+          sessionStorage.removeItem(draftScope);
         } catch { /* Unavailable or invalid browser state is ignored. */ }
       }
       if (!restored.length) return;
       const opened = restored.map((tab) => ({ ...tab, ...editorSessions() }));
       setTabs((before) => [...before, ...opened.filter((tab) => !tab.savedId || !before.some(({ savedId }) => savedId === tab.savedId))]);
-      const selected = restored.find(({ savedId }) => savedId === activeId) ?? restored.at(-1)!;
+      const selected = restored.find(({ id }) => id === activeId) ?? restored.at(-1)!;
       if (!activeRef.current[selected.projectId]) activate(selected, "restore");
     },
   });
+  const recovery = useMemo(() => draftScope ? JSON.stringify(recoverySnapshot(currentTabs, current?.id)) : "", [draftScope, currentTabs, current?.id]);
+  useEffect(() => {
+    if (!restore.denied || !workspaceId) return;
+    void clearWorkspaceState(`studio.workbench:${user.id}:${workspaceId}:`);
+    revalidateMembership();
+  }, [restore.denied, workspaceId, user.id]);
   const templates = JSON.stringify(safeDraftReferences(currentTabs));
   useEffect(() => {
-    if (!draftScope || !restoredDrafts.current.has(draftScope)) return;
-    try { sessionStorage.setItem(draftScope, templates); } catch { /* Optional session storage. */ }
-  }, [draftScope, templates]);
+    if (!draftScope || restore.denied || restore.loading || restore.retryable || !restoredDrafts.current.has(draftScope)) return;
+    void saveRecovery(draftScope, JSON.parse(recovery)).catch(() => {
+      try { sessionStorage.setItem(draftScope, templates); } catch { /* Keep the live editor available. */ }
+    });
+  }, [draftScope, recovery, templates, restore.loading, restore.retryable, restore.denied]);
   function createRequest(name = "Untitled request", folder: string | null = null, sample = false) {
     if (!project || !canEdit || operation.current) return;
     openRead.current?.abort(); setLoading(undefined);
@@ -527,7 +623,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     try { config = buildRequestDraft(tab.draft); }
     catch (badDraft) { invalid(tab, badDraft); return; }
     setIssue(tab.id);
-    const execution = beginExecution(workspaceId);
+    const execution = beginExecution(workspaceId, agents.headers);
     sends.current.set(tab.id, execution); setBusy(new Set(sends.current.keys()));
     function result(result: RequestExecutionResult) {
       if (mounted.current && sends.current.get(tab.id) === execution) patch(tab.id, (next) => next.instance === tab.instance ? receiveReply(next, tab, result, environmentKey) : next);
@@ -657,6 +753,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
       }
     }
     setTabs((before) => before.filter(({ id }) => !ids.includes(id)));
+    const closed = tabs.filter(({ id }) => ids.includes(id)).map(({ instance }) => instance);
+    setVisitedTools((before) => new Set([...before].filter((instance) => !closed.includes(instance))));
     setIssues((before) => Object.fromEntries(Object.entries(before).filter(([id]) => !ids.includes(id))));
     if (titleEdit && ids.includes(titleEdit.id)) setTitleEdit(undefined);
     requestAnimationFrame(() => {
@@ -1023,10 +1121,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
       );
       if (canManage) actions.push({ label: "Add to Workflow", run: () => {
           if (!workspaceId) return;
-          const chain = chains.current.get(project.id);
-          if (!chain) { report("Open Workflows once before adding a request.", true); return; }
           void loadWorkspaceRequest(workspaceId, { projectId: project.id, collectionId: requestFolder(project.collections, requestId), requestId })
-            .then((saved) => { const tab = tabFromSaved(project.id, saved); chain.appendRequest(buildRequestDraft(tab.draft), saved.name); go("chains"); })
+            .then((saved) => { const tab = tabFromSaved(project.id, saved); const request = buildRequestDraft(tab.draft); if (mounted.current && go("chains", project.id)) appendStep(project.id, [request, saved.name]); })
             .catch((problem) => report(message(problem, "Could not add the request to a workflow."), true));
         } });
     }
@@ -1077,16 +1173,17 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     requestAnimationFrame(() => shell.current?.querySelector<HTMLInputElement>('input[aria-label="Find requests"]')?.focus());
   }
 
+  const savedUrls = useMemo(() => JSON.stringify(currentTabs.flatMap(({ savedId, draft }) => savedId ? [[savedId, draft.url]] : [])), [currentTabs]);
   const tree = useMemo(() => {
     if (!project) return undefined;
     const source = projectPreview?.id === project.id ? projectPreview : project;
-    const urls = new Map(accessible.map(({ savedId, draft }) => [savedId, draft.url]));
+    const urls = new Map<string, string>(JSON.parse(savedUrls));
     const request = (row: ProjectSummary["requests"][number]) => ({ id: row.id, draft: { ...row, url: urls.get(row.id) } });
     function mapFolder(folder: CollectionSummary): ExplorerFolderModel {
       return { ...folder, requests: folder.requests.map(request), children: folder.children.map(mapFolder) };
     }
     return { id: source.id, name: source.name, requests: source.requests.map(request), folders: source.collections.map(mapFolder) };
-  }, [project, projectPreview, accessible]);
+  }, [project, projectPreview, savedUrls]);
   const projectNaming = naming?.kind === "project" ? {
     input: { value: naming.value, change: (value: string) => setNaming({ ...naming, value }) }, commit: commitName, cancel: closeNaming, pending: writing || autoWriting,
   } : null;
@@ -1192,6 +1289,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
       report("The project is unavailable. Refresh the project list or check access.", true); return;
     }
     if (event.historyId) openRetainedExecution(event.historyId, event.projectId ?? undefined);
+    else if (event.kind === "breaking" && event.projectId && event.resourceId && go("contracts", event.projectId)) setContractEntry({ id: event.resourceId });
     else if (event.projectId && event.resourceId && ["blocked", "scheduled", "downtime", "degraded", "latency", "certificate", "recovery"].includes(event.kind)) {
       const view = ["blocked", "scheduled"].includes(event.kind) ? "schedules" : "monitoring";
       if (go(view, event.projectId)) setLinkedSchedule(event.resourceId);
@@ -1203,7 +1301,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     if (go("settings")) setAlertTarget(target);
   }
 
-  return <SuccessFeedback.Provider value={notify}><MonitorEntryContext.Provider value={canEdit && project ? openMonitor : undefined}><ScheduleEntryContext.Provider value={canEdit && project ? openSchedule : undefined}><AssistantEntryContext.Provider value={canEdit && !scopeBlocked ? openAssistant : undefined}><div className="dp-shell dp-integrated" ref={shell} onWheelCapture={(event) => {
+  return <AgentContext.Provider value={agents}><ContractsContext.Provider value={project ? (entry) => { if (go("contracts", entry.projectId ?? project.id)) setContractEntry(entry); } : undefined}>
+    <SuccessFeedback.Provider value={notify}><MonitorEntryContext.Provider value={canEdit && project ? openMonitor : undefined}><ScheduleEntryContext.Provider value={canEdit && project ? openSchedule : undefined}><AssistantEntryContext.Provider value={canEdit && !scopeBlocked ? openAssistant : undefined}><div className="dp-shell dp-integrated" data-studio-account={user.id} ref={shell} onWheelCapture={(event) => {
     const target = event.target;
     if (target instanceof HTMLInputElement && target.type === "number" && target === document.activeElement && !event.ctrlKey) target.blur();
   }} onKeyDown={(event) => {
@@ -1270,7 +1369,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
     <div className="dp-workbench" style={{ "--dp-explorer-width": `${explorerWidth}px` } as CSSProperties} data-explorer={editor ? explorerLabel : "closed"}>
       <nav className="dp-rail" aria-label="Studio navigation">
         {nav.map(({ id, label, icon: Icon, ...entry }) => {
-          const selected = section === id || id === "settings" && section === "account" || id === "tests" && (section === "regression" || section === "assertions");
+          const selected = section === id || id === "settings" && section === "account" || id === "tests" && (section === "regression" || section === "assertions" || section === "contracts");
           return <Button key={id} variant="quiet" className="dp-rail-item" title={label} aria-label={label} aria-current={selected ? "page" : undefined}
             onClick={() => go(id)}><Icon size={18} strokeWidth={1.75} aria-hidden="true" /><span>{"short" in entry ? entry.short : label}</span></Button>;
         })}
@@ -1337,11 +1436,24 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
         {editor && restore.retryable > 0 && <Notice tone="error" action={<Button onClick={restore.retry}>Retry tabs</Button>}>
           Some saved tabs could not be opened. Their references have been kept.
         </Notice>}
+        {editor && restore.denied && <Notice tone="error" action={<Button onClick={refreshWorkspaces}>Check access</Button>}>
+          Access changed. Reopen the project after checking your permissions.
+        </Notice>}
         <ToastStack {...toasts} />
         {section === "projects" && <WorkbenchProjects catalog={catalog} workspace={workspace} canEdit={canEdit} create={createProject} open={openProject}
           accountId={user.id} workspaces={workspaces} switchTo={chooseWorkspaceSafely} manage={(invite) => { if (go("settings")) setShowInvitations(invite); }}
           createWorkspace={createWorkspace} edit={showProjectDialog} rename={startProjectNaming} createFolder={editFolder}
           remove={(item) => remove("projects", { projectId: item.id }, item.name)} renaming={naming?.kind === "project" ? { id: naming.id, editor: projectNaming! } : undefined} />}
+        {section === "contracts" && <div className="dp-page-host">
+          {project && workspaceId ? <ContractsView key={project.id} projectId={project.id} workspaceId={workspaceId}
+            canEdit={canEdit} owner={workspace?.role === "OWNER"} initial={contractEntry?.id} initialVersion={contractEntry?.version} draft={contractEntry?.draft}
+            requestId={contractEntry?.request} notify={notify} showTests={() => go("tests")}
+            open={(kind, id) => {
+              if (kind === "Execution") openRetainedExecution(id);
+              else if (kind === "Schedule") { if (go("schedules")) setLinkedSchedule(id); }
+              else if (go(kind === "Testing" ? "tests" : "request")) void open(id, project);
+            }} /> : projectPrompt("Select a project to review API contracts.")}
+        </div>}
           <div className="dp-editor" hidden={!editor}>
             <div className="dp-editor-top">
               <Button variant="quiet" id="dp-show-explorer" className="dp-show-explorer" title="Show Explorer" aria-label="Show Explorer" onClick={showExplorer}><PanelLeftOpen size={16} /></Button>
@@ -1353,7 +1465,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
             </div>
             {loading && <div role="status" className="dp-result-notice">Loading saved request…</div>}
             {!editor ? null : current && project ? <RequestEditor key={current.instance} tab={current} workspaceId={workspaceId} executionAvailable={executionAvailable}
-              redirectLimit={externalExecution ? redirectLimit : 0}
+              redirectLimit={agents.local ? 5 : externalExecution ? redirectLimit : 0}
               generateAi={() => { if (go("tests")) setAiEntries((before) => ({ ...before, [current.instance]: (before[current.instance] ?? 0) + 1 })); }}
               assistantAttachments={currentAssistantAttachments}
               update={update} issue={issues[current.id]} naming={titleName}
@@ -1368,24 +1480,24 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
               setResponseSearch={(responseSearch) => patch(current.id, (tab) => ({ ...tab, responseSearch }))}
               setResponsePretty={(responsePretty) => patch(current.id, (tab) => ({ ...tab, responsePretty }))} />
               : tool === "tests" && project && workspaceId && canEdit ? <div className="dp-tool-scroll"><div className="dp-tool-wrap">
-                <div className="dp-pane-heading"><div><h2>AI test generation</h2><p>Select saved requests or provide API context.</p></div></div>
+                <div className="dp-pane-heading"><div><h2>AI test generation</h2><p>Select saved requests or provide API context.</p></div><ContractButton /></div>
                 <AiTesting key={project.id} workspaceId={workspaceId} projectId={project.id} onImported={catalog.refresh} />
               </div></div>
               : catalog.pending && !project && workspace ? <div className="dp-blank" role="status">Loading projects…</div>
               : !project && catalog.error ? null
               : restore.loading ? <div className="dp-blank"><LoadingState>Restoring requests…</LoadingState></div>
               : <Blank title={project ? "No request open" : projectId ? "Project unavailable" : catalog.projects?.length === 0 ? "No projects yet" : "Choose a project"}
-              action={project ? canEdit && <div className="flex flex-wrap justify-center gap-2"><Button variant="primary" onClick={() => createRequest()}>New request</Button>
+              action={project ? !canEdit && tool === "tests" ? <ContractButton /> : canEdit && <div className="flex flex-wrap justify-center gap-2"><Button variant="primary" onClick={() => createRequest()}>New request</Button>
                 {development && <Button onClick={() => createRequest("Sandbox registration", undefined, true)}>Open sandbox example</Button>}</div>
                 : <Button variant="primary" onClick={() => go("projects", "")}>Browse projects <ArrowRight size={14} /></Button>}>
               {project ? canEdit ? "Open a saved request from Explorer or start a draft." : "Open a saved request from Explorer. Viewers have read-only access."
                 : "Select a project in your workspace to open the API client."}
             </Blank>}
-            {workspaceId && accessible.map((tab) => <WorkbenchRequestTools key={tab.instance} tab={tab}
-              aiEntry={aiEntries[tab.instance]}
+            {workspaceId && accessible.filter((tab) => tab.instance === toolInstance || visitedTools.has(tab.instance)).map((tab) => <WorkbenchRequestTools key={tab.instance} tab={tab}
+              aiEntry={aiEntries[tab.instance]} environmentKey={tab.projectId === project?.id ? environmentKey : ""}
               view={tab.instance === current?.instance ? tool : undefined} workspaceId={workspaceId}
               environment={tab.projectId === project?.id ? scopedEnvironment : undefined}
-              ready={executionAvailable && tab.projectId === project?.id && environments.runnable} readOnly={!canEdit || writing} sandboxAvailable={development}
+              ready={executionAvailable && tab.projectId === project?.id && environments.runnable} readOnly={!canEdit || writing} sandboxAvailable={development && !agents.local}
               onLoadExample={loadRegressionExample} onAccessError={onToolAccessError} onImported={catalog.refresh} />)}
             {utility && current && project && <RequestUtilityPanel tab={utility} select={setUtility} environment={environments.active} environmentError={environments.error}
               draft={current.draft} insert={canEdit && !writing ? (name, secret) => {
@@ -1403,10 +1515,16 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
                 }
               } : undefined} close={closeUtility} showTests={() => go("tests")} />}
           </div>
-        {!scopeBlocked && catalog.projects?.filter(({ id }) => visitedProjects.has(id)).map((owner) => <div className="dp-page-host dp-recovered-page dp-integrated-workflow"
+        {!scopeBlocked && catalog.projects?.filter(({ id }) => visitedWorkflows.has(id)).map((owner) => <div className="dp-page-host dp-recovered-page dp-integrated-workflow"
           key={owner.id} hidden={section !== "chains" || owner.id !== project?.id}>
-          <PlaygroundWorkflow sandboxAvailable={development} executionAvailable={executionAvailable}
-            environmentControls={owner.id === project?.id ? <EnvironmentSelector catalog={environments} manage={() => go("environments")} /> : undefined} ref={(handle) => { if (handle) chains.current.set(owner.id, handle); else chains.current.delete(owner.id); }}
+          <PlaygroundWorkflow sandboxAvailable={development && !agents.local} executionAvailable={executionAvailable}
+            environmentControls={owner.id === project?.id ? <EnvironmentSelector catalog={environments} manage={() => go("environments")} /> : undefined} ref={(handle) => {
+              if (!handle) { chains.current.delete(owner.id); return; }
+              chains.current.set(owner.id, handle);
+              const pending = pendingSteps.current.get(owner.id);
+              pendingSteps.current.delete(owner.id);
+              pending?.forEach((step) => handle.appendRequest(...step));
+            }}
               workspaceId={workspaceId} projectId={owner.id} environmentDetails={owner.id === project?.id ? environments.active : undefined}
               readOnly={!canEdit || writing} environmentPending={owner.id !== project?.id || !environments.runnable}
             savedRequests={[...owner.requests, ...allCollections(owner).flatMap((folder) => folder.requests)].map((request) => ({ value: request.id, label: `${request.method ?? "Request"} ${request.name}` }))}
@@ -1423,7 +1541,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
         {section === "history" && workspaceId && !scopeBlocked && <div className="dp-page-host">
           <HistoryView key={workspaceId + "/" + historySeed} workspaceId={workspaceId} projects={catalog.projects ?? []} initialRun={historySeed === 0 ? initialRun : assistantRun}
             initialFilters={historyFilters ?? { ...emptyHistoryFilters, project: project?.id ?? projectId ?? "" }}
-            saveFilters={setHistoryFilters} canEdit={canEdit} executionAvailable={executionAvailable} openRequest={(projectId, requestId) => {
+            saveFilters={setHistoryFilters} canEdit={canEdit} executionAvailable={executionAvailable && !agents.local} openEnvironment={(id) => go("environments", id)} openRequest={(projectId, requestId) => {
               const owner = catalog.projects?.find(({ id }) => id === projectId);
               if (owner && go("request", projectId)) void open(requestId, owner);
               if (!owner) report("The linked project is unavailable. Refresh projects and retry.", true);
@@ -1431,6 +1549,8 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
         </div>}
         {analyticsOpened && workspaceId && !scopeBlocked && <div className="dp-page-host" hidden={section !== "analytics"}>
           {project ? <AnalyticsView workspaceId={workspaceId} projectId={project.id} projects={catalog.projects ?? []}
+            active={section === "analytics"} notify={notify} actions={{ canEdit, openRun: openRetainedExecution,
+              openRequest: (id, tests) => { if (go(tests ? "tests" : "request")) void open(id, project); } }}
             chooseProject={(id) => go("analytics", id)} openHistory={(filters) => {
               if (go("history", filters.project)) { setAssistantRun(undefined); setHistoryFilters(filters); setHistorySeed((value) => value + 1); }
             }} />
@@ -1484,7 +1604,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
             projects={(catalog.projects ?? []).map((entry) => ({ ...entry, folders: collectionPathOptions(entry.collections) }))}
             imported={(mode, id) => { if (mode === "collection") catalog.refresh(); else if (id === project.id) environments.retry(); }} />
         </div>}
-        {!scopeBlocked && catalog.projects?.filter(({ id }) => visitedProjects.has(id)).map((owner) => <div
+        {!scopeBlocked && catalog.projects?.filter(({ id }) => visitedImports.has(id)).map((owner) => <div
           className="dp-page-host dp-recovered-page" key={`import-${owner.id}`} hidden={section !== "openapi" || importSource !== "openapi" || project?.id !== owner.id}>
           <OpenApiImport projectName={owner.name} projectId={owner.id} workspaceId={workspaceId} folders={collectionPathOptions(owner.collections)}
             onImported={catalog.refresh} readOnly={!canEdit || writing} onApply={applyOperation} onReview={reviewImport} onAccessError={onToolAccessError} />
@@ -1505,7 +1625,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
         openReference={(target) => { void openAssistantReference(target); }} afterApply={catalog.refresh}
         requestBefore={current && { method: current.draft.method, url: current.draft.url.split("?")[0] }} />}
     </div>
-    <footer className="dp-footer"><span><ShieldCheck size={13} aria-hidden="true" />{externalExecution ? "Authorized API execution" : development ? "Local sandbox execution" : "Execution unavailable"}</span>
+    <footer className="dp-footer"><span><ShieldCheck size={13} aria-hidden="true" />{agents.local ? "Local Agent · " + (agents.device?.name ?? "Unavailable") : externalExecution ? "Authorized API execution" : development ? "Local sandbox execution" : "Execution unavailable"}</span>
       <div className="min-w-0">{modified.length > 0 && <span>{modified.length} unsaved {modified.length === 1 ? "tab" : "tabs"}</span>}
         {footerScope && <span className="dp-footer-scope min-w-0 overflow-hidden" title={footerScope}>{footerScope}</span>}
         {workspace?.role === "VIEWER" && <span className="dp-footer-role" title="Viewer · Read-only">Read-only</span>}
@@ -1524,7 +1644,7 @@ function ScopedWorkbench({ user, account, googleEnabled, accountNotice, updateNa
       {assistantReference.error ? <Notice tone="error">{assistantReference.error}</Notice> : assistantReference.evidence
         ? <CodeViewer json text={JSON.stringify(assistantReference.evidence, null, 2)} /> : <p role="status">Loading saved definition…</p>}
     </Dialog>}
-  </div></AssistantEntryContext.Provider></ScheduleEntryContext.Provider></MonitorEntryContext.Provider></SuccessFeedback.Provider>;
+  </div></AssistantEntryContext.Provider></ScheduleEntryContext.Provider></MonitorEntryContext.Provider></SuccessFeedback.Provider></ContractsContext.Provider><AgentDialogs /></AgentContext.Provider>;
 }
 
 function WorkbenchShortcuts({ enabled, editor, find, save, saveAll, send }: {

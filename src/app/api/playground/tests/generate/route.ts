@@ -9,7 +9,7 @@ import { preparePlaygroundTests } from "@/features/playground/playground-test-se
 
 export async function POST(request: Request): Promise<Response> {
   const input = await readPlaygroundExecution(request, MAX_TEST_CONFIG_BYTES, false);
-  const tests = input.ok ? preparePlaygroundTests(input.value.data, input.value.bindings) : input;
+  const tests = input.ok ? preparePlaygroundTests(input.value.data, input.value.bindings, !!input.value.local) : input;
   if (!tests.ok) return playgroundJson({ message: tests.message }, tests.status);
   const redact = playgroundRedactor(tests.value.map((test) => test.request));
   return playgroundJson({ tests: tests.value.map((test) => ({

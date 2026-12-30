@@ -1,9 +1,21 @@
 /** Purpose: Verifies visible hierarchy, selection order and breadcrumb ancestry. */
 
 import { expect, test } from "vitest";
+import { explorerWindow, rowHeight } from "@/features/workbench/explorer-window";
 import { explorerFolderPath, explorerSelection, visibleExplorerRows } from "@/features/workbench/explorer-tree";
 
 const request = (id: string) => ({ id, draft: { name: id, method: null } });
+
+test("windows large hierarchies without dropping nested ancestors or a pinned rename", () => {
+  const many = { ...project, requests: Array.from({ length: 1200 }, (_, i) => request("row-" + i)) };
+  const rows = visibleExplorerRows(many, "", () => true);
+  const bottom = explorerWindow(rows, rows.length * rowHeight - 400, 400, "deep");
+  expect(bottom.end).toBe(rows.length);
+  expect(bottom.end - bottom.start).toBeLessThan(40);
+  expect(bottom.parents).toEqual(new Set(["nested", "a"]));
+  const filtered = visibleExplorerRows(many, "deep", () => true);
+  expect(explorerWindow(filtered, 1e6, 400).end).toBe(3);
+});
 const nested = { id: "nested", name: "Nested", children: [], requests: [request("deep")] };
 const a = { id: "a", name: "Folder A", children: [nested], requests: [request("request-a")] };
 const b = { id: "b", name: "Folder B", children: [], requests: [request("request-b")] };

@@ -24,7 +24,7 @@ export async function POST(request: Request): Promise<Response> {
   try {
     return await withExecution(request, input.value, async (signal, permit) => {
       const scope = await executionHistoryScope(request, input.value);
-      const config = resolvePlaygroundRequest(data, bindings);
+      const config = resolvePlaygroundRequest(data, bindings, !!input.value.local);
       if (!config.ok) {
         const result = { kind: "invalid-request" as const, message: playgroundRedactor([], secrets).text(config.message), durationMs: 0 };
         const runId = await writeExecutionHistory(scope, { kind: "REQUEST", status: "ERROR", durationMs: 0,

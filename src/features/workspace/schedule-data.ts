@@ -11,7 +11,7 @@ export type ScheduleRules = {
 export type ScheduleOccurrence = { id: string; intendedAt: string; trigger: string; attempt: number; state: string; historyId: string | null;
   startedAt: string | null; finishedAt: string | null; message: string | null };
 export type ScheduleItem = {
-  id: string; name: string; targetKind: ScheduleKind; targetId: string; targetName: string; targetRevision: string;
+  id: string; name: string; targetKind: ScheduleKind; targetId: string; targetName: string; targetRevision: string; localDeviceId?: string | null;
   environmentId: string | null; environmentName: string | null; timezone: string; startsAt: string | null; endsAt: string | null;
   cadence: "interval" | "cron"; intervalMinutes: number | null; cron: string | null; nextRunAt: string | null;
   paused: boolean; missedPolicy: "skip" | "latest"; retries: number; allowWrites: boolean; revision: number; last: ScheduleOccurrence | null;

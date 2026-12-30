@@ -1,5 +1,7 @@
 # Scheduled Testing
 
+Choose an explicitly authorized [headless Local Agent](LOCAL_AGENT.md) under Execution to run private requests. Local schedules use zero automatic retries.
+
 Open **Schedules** with a project selected, or use a saved request’s menu or a saved automation’s integration menu. Choose a saved request, test suite, workflow, or regression baseline and an optional project environment. Use a fixed interval of 5 minutes to 30 days, or enter a five-field cron expression in an IANA timezone. Preview the next five occurrences before saving. Start and end fields are UTC calendar dates. Fixed intervals measure elapsed time. Cron follows local wall time using cron-parser’s daylight-saving behavior. During a spring-forward gap a missing wall time moves forward with the offset. A repeated fall-back time runs once. [cron-parser timezone support](https://github.com/harrisiirak/cron-parser#timezone-support)
 
 Edit a schedule to approve the current saved target and environment revisions. A change or deletion before dispatch blocks execution and records the reason in the schedule inspector. The authorization actor is the editor who saves the schedule. A workspace Owner must approve targets that can modify data. Pause stops queued or running work and clears pending retries. Resume recalculates future dates. Duplicate creates a paused schedule. Run Now uses the current reviewed configuration. Delete removes the schedule definition and keeps its execution records and History.

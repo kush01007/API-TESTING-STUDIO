@@ -8,7 +8,7 @@ export function workspaceSection(view: unknown): WorkspaceSection {
   return sections.find((section) => section === view) ?? "projects";
 }
 
-export function workspaceLocation(url: URL, workspace: string | undefined, project: string | undefined, view: WorkspaceSection | HistorySection | "assertions" | "account" | "schedules" | "monitoring") {
+export function workspaceLocation(url: URL, workspace: string | undefined, project: string | undefined, view: WorkspaceSection | HistorySection | "assertions" | "account" | "schedules" | "monitoring" | "contracts") {
   for (const key of ["folder", "request", "run", "ciDefinition", "ciKind"]) url.searchParams.delete(key);
   for (const [key, value] of [["workspace", workspace], ["project", project], ["view", view]] as const) {
     if (value) url.searchParams.set(key, value);

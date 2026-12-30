@@ -8,7 +8,7 @@ Each tab keeps its draft, saved snapshot, and execution results in memory. Openi
 
 A dirty tab shows a muted dot. The active editor reports Saving, Saved, Unsaved, or Save Failed. An untouched temporary tab closes directly. Close saved tabs affects only clean persisted tabs.
 
-Reload restores saved request IDs and the active saved request within the current account, workspace and project. Once the project is authorized, one scoped lookup loads up to 50 tabs. A temporary loading failure retains the reference and offers Retry tabs. A confirmed deletion or access denial removes the reference. Draft content, credentials and execution results stay in memory. Up to ten blank untitled templates can reopen in the same browser session using only a validated HTTP method and timeout. See [Core Workbench UX](CORE_WORKBENCH_UX.md).
+Reload restores saved request IDs and the active saved request within the current account, workspace and project. Once the project is authorized, one scoped lookup loads up to 50 tabs. A temporary loading failure retains the reference and offers Retry tabs. A confirmed deletion or access denial removes the reference. The Workbench can also recover a limited set of unsaved changes after checking the current role and saved revision. A **Recovered** label identifies a draft that needs review. Auto Save waits for the next edit. See [Recovery and security](SECURITY_REVIEW.md).
 
 ## 9. Manual save
 

@@ -101,7 +101,11 @@ async function suiteDefinition(tx: WorkspaceTransaction, access: WorkspaceAccess
     sampleAssertions: reusableAssertions(raw.sampleAssertions ?? [], request, true) };
   const active = optionalId(data.environmentId);
   const environment = active && await environmentBindings(tx, access.id, { projectId, environmentId: active }, "preview", access.userId);
-  const generated = preparePlaygroundTests(generation, environment ? environment.bindings : undefined);
+  // Saving validates a local template without granting permission to dispatch it.
+  const local = data.local === true;
+  const bindings = local ? { values: new Map(), ...(environment && environment.bindings), local: true } :
+    environment ? environment.bindings : undefined;
+  const generated = preparePlaygroundTests(generation, bindings, local);
   if (!generated.ok) throw new WorkspaceInputError(generated.message);
   if (generated.value.length + manual.length > 25) throw new WorkspaceInputError("Keep the generated and manual cases to 25 in total.");
   const redact = playgroundRedactor(generated.value.map((test) => test.request));

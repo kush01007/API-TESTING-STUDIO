@@ -1,6 +1,7 @@
 /** Purpose: Protects profile, password changes and all-session logout with platform authentication. */
 
 import { clearSessionCookie, currentUser } from "@/lib/auth";
+import { matchesAccount } from "@/lib/security/studioRequest";
 import { jsonResponse } from "@/lib/http";
 import { changeAccountPassword, getAccountSettings, revokeAllAccountSessions, updateAccountName } from "@/services/accountSettings.service";
 import { validateCurrentPassword, validateName, validateNewPassword } from "./account-input";
@@ -9,7 +10,7 @@ import { accountInput, accountRequest, limitAccountAction, signInRequired } from
 export function viewAccount(request: Request) {
   return accountRequest(request, async () => {
     const user = await currentUser();
-    if (!user) return signInRequired();
+    if (!user || !matchesAccount(request, user.id)) return signInRequired();
     const account = await getAccountSettings(user.id);
     return account ? jsonResponse({ account }) : signInRequired();
   });
@@ -18,7 +19,7 @@ export function viewAccount(request: Request) {
 export function updateAccount(request: Request) {
   return accountRequest(request, async () => {
     const user = await currentUser();
-    if (!user) return signInRequired();
+    if (!user || !matchesAccount(request, user.id)) return signInRequired();
     const fields = await accountInput(request);
     const name = validateName(fields.name);
     if (!name.ok) return jsonResponse({ message: name.message }, 400);
@@ -30,7 +31,7 @@ export function updateAccount(request: Request) {
 export function changePassword(request: Request) {
   return accountRequest(request, async () => {
     const user = await currentUser();
-    if (!user) return signInRequired();
+    if (!user || !matchesAccount(request, user.id)) return signInRequired();
     const { currentPassword, password, confirmPassword } = await accountInput(request);
     if (!validateCurrentPassword(currentPassword)) return jsonResponse({ message: "Enter your current password." }, 400);
     const valid = validateNewPassword(password, confirmPassword);
@@ -48,7 +49,7 @@ export function changePassword(request: Request) {
 export function logoutAll(request: Request) {
   return accountRequest(request, async () => {
     const user = await currentUser();
-    if (!user) return signInRequired();
+    if (!user || !matchesAccount(request, user.id)) return signInRequired();
     await revokeAllAccountSessions(user.id);
     await clearSessionCookie();
     return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });

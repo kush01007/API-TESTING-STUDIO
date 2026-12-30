@@ -8,6 +8,7 @@ import { buildRequestDraft } from "@/features/playground/request-draft";
 import { editorValues, idOf, object, savedRequestContent, WorkspaceInputError } from "@/features/workspace/workspace-data";
 import { getAutomation } from "./automation.service";
 import { getSavedRequest } from "./endpoint.service";
+import { contractOf } from "./coverage";
 import { workspaceNotFound, type WorkspaceTransaction } from "./workspace-access";
 
 const record = (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? object(value) : {};
@@ -66,7 +67,12 @@ async function resolveStored(tx: WorkspaceTransaction, workspaceId: string, proj
       try { evidence = requestSummary(buildRequestDraft(editorValues(draft))); }
       catch { evidence = { method: draft.method, bodyShape: shape(draft.config.body), configuration: "The saved draft could not be built" }; }
     }
-    return { name: request.name, revision: request.revision, evidence };
+    const row = await tx.savedRequest.findFirst({ where: { id, projectId, project: { workspaceId } }, select: { config: true } });
+    const contract = contractOf(row?.config);
+    const constraints = contract && { auth: contract.auth, expectedStatus: contract.success, invalidStatus: contract.invalid,
+      fields: contract.fields?.slice(0, 12).map((field) => ({ name: safeName(field.name), type: field.type, required: field.required,
+        min: field.min, max: field.max, email: field.email })) };
+    return { name: request.name, revision: request.revision, evidence: constraints ? { request: evidence, constraints } : evidence };
   }
   if (kind === "suite" || kind === "workflow") {
     const item = await getAutomation(tx, workspaceId, projectId, kind === "suite" ? "suites" : "workflows", id, false);
@@ -90,14 +96,18 @@ async function resolveStored(tx: WorkspaceTransaction, workspaceId: string, proj
       toleranceMs: finite(options.toleranceMs), tolerancePercent: finite(options.tolerancePercent),
       ignoredPaths: values(options.ignoredPaths, 16).map((path) => safeName(path)) } };
   }
+  const position = caseId && /^position:\d{1,2}$/.test(caseId) ? Number(caseId.slice(9)) : undefined;
+  if (caseId && position === undefined) throw new WorkspaceInputError("Choose an execution case from History.");
   const run = await tx.testRun.findFirst({ where: { id, projectId, project: { workspaceId } }, select: {
     name: true, kind: true, status: true, httpStatus: true, durationMs: true, startedAt: true, evidence: true,
-    results: { take: 10, orderBy: { position: "asc" }, select: { name: true, status: true, httpStatus: true, durationMs: true, details: true } },
+    contractChecks: { where: { position, status: "Violation" }, take: 5, select: { issues: true, position: true } },
+    results: { where: { position }, take: 10, orderBy: { position: "asc" }, select: { name: true, status: true, httpStatus: true, durationMs: true, details: true } },
   } });
-  if (!run) throw workspaceNotFound();
+  if (!run || position !== undefined && !run.results.length) throw workspaceNotFound();
   return { name: run.name ?? run.kind, revision: run.startedAt.toISOString(), evidence: {
     kind: run.kind, status: run.status, httpStatus: run.httpStatus, durationMs: run.durationMs,
-    observations: assistantRunEvidence(run.evidence), cases: run.results.map((item) => ({
+    violations: run.contractChecks?.map(({ position, issues }) => ({ position, rules: values(issues, 8).map((issue) => safeName(record(issue).rule)) })),
+    observations: position === undefined ? assistantRunEvidence(run.evidence) : undefined, cases: run.results.map((item) => ({
       name: safeName(item.name), status: item.status, httpStatus: item.httpStatus, durationMs: item.durationMs,
       observations: assistantRunEvidence(item.details),
     })),

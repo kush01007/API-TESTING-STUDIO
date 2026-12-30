@@ -76,6 +76,8 @@ The Next.js handlers validate and redact data at the web boundary. They pass one
 
 ### Persistent workspace
 
+The Workbench loads secondary tools on demand, windows large Explorer trees and reads scoped execution summaries separately from evidence. The performance guide covers measured timings, query limits, worker polling, operational metrics and reproduction steps. [Workbench performance and scalability](PERFORMANCE.md)
+
 `src/ai` defines the provider contract, OpenAI-compatible transport and bounded structured proposal validation. AI test generation and the Assistant share workspace credentials, compatible models and atomic PostgreSQL usage reservations. The Assistant resolves explicitly attached IDs under the current workspace and project, persists private sanitized turns and uses conversation revisions to guard writes. Reviewed proposals enter the existing request, suite, workflow and AI draft services. The engine and CLI run independently of the provider. [AI test generation](AI_TEST_GENERATION.md) · [AI Testing Assistant](AI_TESTING_ASSISTANT.md)
 
 PostgreSQL records notification events, individual inbox rows and delivery jobs with the originating workspace, monitoring or execution change. The existing execution worker claims deliveries, rechecks permissions and destination policies and records submission outcomes. [Notifications and provider profiles](NOTIFICATIONS_AND_AI_PROVIDERS.md)

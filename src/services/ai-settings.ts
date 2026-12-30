@@ -8,7 +8,7 @@ import { jsonResponse } from "@/lib/http";
 import { decryptEnvironmentSecret, encryptEnvironmentSecret, environmentSecretStorageAvailable, type EncryptedSecret } from "@/lib/security/environment-secrets";
 import { freeOnly, platformProvider, platformCredential, providerFor, sandPrivacy, sandModel, type ProviderName, type AiModel, type AiUsage } from "@/ai/client";
 import { storedJson } from "./automation.service";
-import { inWorkspace, type WorkspaceAccess, type WorkspaceTransaction } from "./workspace-access";
+import { inWorkspace, recordWorkspaceActivity, type WorkspaceAccess, type WorkspaceTransaction } from "./workspace-access";
 
 export const aiEnabled = () => process.env.STUDIO_AI_ENABLED === "true";
 const slot = (name: ProviderName) => name + "-provider";
@@ -108,6 +108,7 @@ export async function changeAiSettings(workspaceId: string, userId: string, data
       throw jsonResponse({ message: "AI settings changed. Reload them before saving." }, 409);
     }
     await tx.workspaceAi.upsert({ where: { workspaceId }, create: { workspaceId, ...values }, update: values });
+    if (access.type === "TEAM") await recordWorkspaceActivity(tx, access, "updated", "AI settings", workspaceId);
     return aiSettings(tx, access);
   });
 }

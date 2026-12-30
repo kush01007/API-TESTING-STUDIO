@@ -6,7 +6,7 @@ import { idOf, object, WorkspaceInputError } from "@/features/workspace/workspac
 import { jsonResponse, readJson } from "@/lib/http";
 import { archiveLimit, readArchive } from "@/lib/imports/source-archive";
 import { inWorkspace, workspaceNotFound } from "@/services/workspace-access";
-import { analyzeSource, compareSource, saveSource, sourceCatalog } from "@/services/source-discovery";
+import { analyzeSource, compareSource, recordSourceChanges, saveSource, sourceCatalog } from "@/services/source-discovery";
 
 const active = new Set<string>();
 export function POST(request: Request) {
@@ -27,15 +27,16 @@ export function POST(request: Request) {
         if (typeof data.archive !== "string" || data.archive.length > Math.ceil(archiveLimit / 3) * 4) throw new WorkspaceInputError("Choose a ZIP up to 2 MiB.");
         return { files: readArchive(Buffer.from(data.archive, "base64")) };
       }
-      if (data.action !== "analyze" && data.action !== "save") throw new WorkspaceInputError("Select a source operation.");
+      if (data.action !== "analyze" && data.action !== "save" && data.action !== "record") throw new WorkspaceInputError("Select a source operation.");
       const scan = analyzeSource(data);
       return inWorkspace(workspace, user.id, "edit", async (tx, access) => {
         if (request.signal.aborted) throw jsonResponse({ message: "Analysis cancelled." }, 499);
         if (data.action === "save") return saveSource(tx, access, projectId, data, scan);
+        if (data.action === "record") return recordSourceChanges(tx, access, projectId, scan, data.changes);
         const { requests, previous, sources } = await sourceCatalog(tx, access, projectId, scan.source);
         return { ...scan, changes: compareSource(scan.endpoints, previous), sources,
           existing: requests.map(({ name, method, url }) => ({ name, method, url })) };
-      }, data.action === "save");
+      }, data.action !== "analyze");
     } finally { active.delete(user.id); }
   });
 }

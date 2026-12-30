@@ -46,7 +46,7 @@ export async function checkedScheduleInput(tx: WorkspaceTransaction, row: TestSc
   if (target.revision !== row.targetRevision || (environment?.revision ?? null) !== row.environmentRevision || !target.readOnly && !row.allowWrites) {
     throw jsonResponse({ message: "The saved target or environment changed. Edit and save the schedule to approve the current revisions." }, 409);
   }
-  return { ...target.input, environment };
+  return { ...target.input, environment, localDeviceId: row.localDeviceId ?? undefined };
 }
 
 async function recordSkipped(tx: WorkspaceTransaction, row: TestSchedule, occurrence: Occurrence, message: string, outcome: HealthOutcome = "UNKNOWN") {

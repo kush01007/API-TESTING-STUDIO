@@ -3,7 +3,7 @@
  */
 
 import { recordWorkspaceActivity, type WorkspaceAccess, type WorkspaceTransaction } from "./workspace-access";
-import type { CollectionSummary } from "@/features/workspace/workspace-data";
+import type { CollectionSummary, RequestSummary } from "@/features/workspace/workspace-data";
 
 const byName = [{ name: "asc" }, { id: "asc" }] as const;
 
@@ -11,39 +11,50 @@ export function projectScope(workspaceId: string, projectId: string) {
   return { id: projectId, workspaceId };
 }
 
-export function listProjects(tx: WorkspaceTransaction, workspaceId: string) {
-  return tx.project.findMany({
-    where: { workspaceId },
-    orderBy: [...byName],
-    select: {
-      id: true, name: true, description: true,
-      requests: { where: { collectionId: null }, orderBy: [...byName], select: { id: true, name: true, method: true } },
-      collections: { orderBy: [...byName], select: {
-        id: true, name: true, parentCollectionId: true,
-        requests: { orderBy: [...byName], select: { id: true, name: true, method: true } },
-      } },
-    },
-  }).then(async (projects) => {
-    if (!projects.length) return [];
-    // Existing resources retain their alphabetical layout. Import activity
-    // supplies an explicit sibling order for the newly imported resources.
-    const order = new Map((await tx.workspaceActivity.findMany({
-      where: { workspaceId, action: "imported", resourceType: { in: ["collection", "saved request"] } },
-      select: { resourceId: true, createdAt: true },
-    })).map(({ resourceId, createdAt }) => [resourceId, createdAt.getTime()]));
-    return projects.map((project) => {
-      const folders: CollectionSummary[] = project.collections.map((folder) => ({
-        ...folder, importOrder: order.get(folder.id), children: [],
-        requests: folder.requests.map((request) => ({ ...request, importOrder: order.get(request.id), incomplete: request.method === null })),
-      }));
-      const byId = new Map(folders.map((folder) => [folder.id, folder]));
-      const roots = folders.filter((folder) => !folder.parentCollectionId);
-      for (const folder of folders) {
-        if (folder.parentCollectionId) byId.get(folder.parentCollectionId)?.children.push(folder);
-      }
-      return { ...project, requests: project.requests.map((request) => ({ ...request, importOrder: order.get(request.id), incomplete: request.method === null })), collections: roots };
-    });
-  });
+export async function listProjects(tx: WorkspaceTransaction, workspaceId: string) {
+  const projects = await tx.project.findMany({ where: { workspaceId }, orderBy: [...byName],
+    select: { id: true, name: true, description: true } });
+  if (!projects.length) return [];
+  // A single ordered projection avoids two nested request loads and an additional activity round trip.
+  type Resource = { id: string; projectId: string; name: string; parent: string | null; folder: boolean;
+    method: RequestSummary["method"]; imported: Date | null };
+  const rows = await tx.$queryRaw<Resource[]>`
+    WITH resources AS (
+      SELECT c.id, c."projectId", c.name, c."parentCollectionId" AS parent, true AS folder, NULL::text AS method
+      FROM "Collection" c JOIN "Project" p ON p.id = c."projectId" WHERE p."workspaceId" = ${workspaceId}::uuid
+      UNION ALL
+      SELECT r.id, r."projectId", r.name, r."collectionId", false, r.method::text
+      FROM "SavedRequest" r JOIN "Project" p ON p.id = r."projectId" WHERE p."workspaceId" = ${workspaceId}::uuid
+    ), imports AS (
+      SELECT "resourceId", max("createdAt") AS imported FROM "WorkspaceActivity"
+      WHERE "workspaceId" = ${workspaceId}::uuid AND action = 'imported' AND "resourceType" IN ('collection','saved request')
+      GROUP BY "resourceId"
+    )
+    SELECT resources.*, imports.imported FROM resources LEFT JOIN imports ON imports."resourceId" = resources.id
+    ORDER BY folder DESC, name, id
+  `;
+  const byProject = new Map(projects.map((project) => [project.id, { ...project, collections: [] as CollectionSummary[], requests: [] as RequestSummary[] }]));
+  const folders = new Map<string, CollectionSummary>();
+  for (const row of rows) {
+    const project = byProject.get(row.projectId);
+    if (!project || !row.folder) continue;
+    const folder = { id: row.id, name: row.name, parentCollectionId: row.parent, importOrder: row.imported?.getTime(),
+      children: [], requests: [] };
+    folders.set(row.id, folder);
+    if (!row.parent) project.collections.push(folder);
+  }
+  for (const row of rows) {
+    const project = byProject.get(row.projectId);
+    if (!project) continue;
+    const parent = row.parent ? folders.get(row.parent) : undefined;
+    if (row.folder) {
+      if (parent) parent.children.push(folders.get(row.id)!);
+    } else {
+      (parent?.requests ?? project.requests).push({ id: row.id, name: row.name, method: row.method,
+        incomplete: row.method === null, importOrder: row.imported?.getTime() });
+    }
+  }
+  return [...byProject.values()];
 }
 
 export async function createProject(tx: WorkspaceTransaction, access: WorkspaceAccess, name: string, description: string) {

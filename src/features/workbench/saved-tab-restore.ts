@@ -4,9 +4,11 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { teamRequest, WorkspaceRequestError } from "@/features/workspace/team-client";
 import type { SavedRequest } from "@/features/workspace/workspace-data";
 import { savedTabReferences, tabFromSaved, type RequestTab } from "./request-tabs";
+import { loadRecovery } from "./draft-storage";
+import { recoverDrafts } from "./draft-recovery";
 
 type References = NonNullable<ReturnType<typeof savedTabReferences>>;
-type RestoreState = { order: References; retryable: string[] };
+type RestoreState = { order: References; retryable: string[]; denied?: boolean };
 
 function restoredReferences(open: References, previous: References, retryable: string[]): References {
   const ids = [...open.ids];
@@ -26,9 +28,10 @@ function readReferences(key: string, oldPersonalKey?: string) {
   } catch { return undefined; }
 }
 
-export function useSavedTabRestore({ accountId, workspaceId, projectId, catalogPending, open, onRestore }: {
+export function useSavedTabRestore({ accountId, workspaceId, projectId, catalogPending, open, onRestore, draftScope }: {
+  draftScope?: string;
   accountId: string; workspaceId?: string; projectId?: string; catalogPending: boolean;
-  open: References; onRestore: (tabs: RequestTab[], activeId?: string) => void;
+  open: References; onRestore: (tabs: RequestTab[], activeId?: string, conflict?: boolean) => void;
 }) {
   const key = workspaceId && projectId ? `studio.workbench:${accountId}:${workspaceId}:${projectId}.openTabs` : undefined;
   const completed = useRef(new Map<string, RestoreState>());
@@ -54,6 +57,7 @@ export function useSavedTabRestore({ accountId, workspaceId, projectId, catalogP
     void (async () => {
       const retryable: string[] = [];
       const tabs: RequestTab[] = [];
+      let denied = false;
       if (ids.length) {
         try {
           const query = new URLSearchParams({ projectId, lookup: "tabs" });
@@ -63,22 +67,27 @@ export function useSavedTabRestore({ accountId, workspaceId, projectId, catalogP
           tabs.push(...requests.map((request) => tabFromSaved(projectId, request)));
         } catch (error) {
           if (controller.signal.aborted) return;
+          denied = error instanceof WorkspaceRequestError && [401, 403].includes(error.status);
           const terminal = error instanceof WorkspaceRequestError &&
             (error.code === "request-missing" || error.code === "request-inaccessible" || error.status === 403);
-          if (!terminal) retryable.push(...ids);
+          if (!terminal && !denied) retryable.push(...ids);
         }
       }
       if (controller.signal.aborted) return;
-      const state = { order: references, retryable: retryable.filter((id) => !closed.has(id)) };
+      // Recover only after the server confirmed this scope and returned the latest saved revisions.
+      const snapshot = draftScope && !denied && !retryable.length ? await loadRecovery(draftScope).catch(() => undefined) : undefined;
+      if (controller.signal.aborted) return;
+      const recovered = recoverDrafts(snapshot, projectId, tabs);
+      const state = { order: references, denied, retryable: retryable.filter((id) => !closed.has(id)) };
       completed.current.set(key, state);
-      restore(tabs.filter((tab) => !closed.has(tab.id)), references.activeId);
+      if (!denied) restore(recovered.tabs.filter((tab) => !closed.has(tab.id)), recovered.activeId ?? references.activeId, recovered.conflict);
       setResult({ key, state });
     })();
     return () => {
       controller.abort();
       if (closedByScope.get(key) === closed) closedByScope.delete(key);
     };
-  }, [accountId, workspaceId, projectId, key, catalogPending, retryVersion]);
+  }, [accountId, workspaceId, projectId, key, catalogPending, retryVersion, draftScope]);
 
   useEffect(() => {
     if (!key) return;
@@ -90,6 +99,7 @@ export function useSavedTabRestore({ accountId, workspaceId, projectId, catalogP
 
   return {
     loading: !!key && result?.key !== key,
+    denied: result?.key === key && result?.state.denied,
     retryable: result?.key === key ? result?.state.retryable.filter((id) => !open.ids.includes(id)).length ?? 0 : 0,
     retry: () => setRetryVersion((version) => version + 1),
     closeDuringRestore(ids: string[]) {

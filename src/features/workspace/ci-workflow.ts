@@ -4,6 +4,7 @@ export type WorkflowOptions = {
   repository: string; sha: string; kind: "suite" | "workflow" | "regression"; definition: string; project: string;
   environment?: string; caseId?: string; branches: string[]; push: boolean; pull: boolean;
   cancelSuperseded: boolean; allowFailure: boolean; timeout: number;
+  contracts?: boolean; breaking?: boolean;
 };
 
 export function generateStudioWorkflow(settings: WorkflowOptions) {
@@ -28,8 +29,11 @@ export function generateStudioWorkflow(settings: WorkflowOptions) {
     `      project: ${JSON.stringify(settings.project)}`,
     ...(settings.environment ? [`      environment: ${JSON.stringify(settings.environment)}`] : []),
     ...(settings.caseId ? [`      case: ${JSON.stringify(settings.caseId)}`] : []),
+    ...(settings.contracts ? ["      contracts: true"] : []),
+    ...(settings.breaking ? ["      breaking: true"] : []),
     `      timeout: ${settings.timeout}`, `      allow-failure: ${settings.allowFailure}`,
     "      server: ${{ vars.STUDIO_SERVER }}",
+    "      device: ${{ vars.STUDIO_LOCAL_DEVICE }}",
     "      cli-tarball: ${{ vars.STUDIO_CLI_TARBALL }}", "      cli-sha256: ${{ vars.STUDIO_CLI_SHA256 }}",
     "    secrets:", "      studio-token: ${{ secrets.STUDIO_TOKEN }}", "",
   ].join("\n");

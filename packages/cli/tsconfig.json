@@ -1,9 +1,10 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "module": "NodeNext",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
     "outDir": "dist",
-    "rootDir": "src",
+    "moduleResolution": "Bundler", "noEmit": true,
     "strict": true,
     "skipLibCheck": true,
     "types": ["node"]

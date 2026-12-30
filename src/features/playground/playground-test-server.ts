@@ -23,7 +23,7 @@ function isBoundary(value: unknown, forLength: boolean): value is number {
     (!forLength || (Number.isInteger(value) && value >= 0 && value <= MAX_BOUNDARY_LENGTH));
 }
 
-function validateAuthRules(input: unknown, base: RequestAuth | undefined, url: string, bindings?: VariableBindings): Validation<AuthTestRules | undefined> {
+function validateAuthRules(input: unknown, base: RequestAuth | undefined, url: string, bindings?: VariableBindings, local = false): Validation<AuthTestRules | undefined> {
   if (input === undefined) return { ok: true, value: undefined };
   if (!base || !isObject(input)) return invalid("Configure the valid credentials in Auth before adding authentication tests.");
   const rules: AuthTestRules = {};
@@ -38,7 +38,7 @@ function validateAuthRules(input: unknown, base: RequestAuth | undefined, url: s
     if (entry === undefined) continue;
     const label = variant === "insufficient" ? "Lower-privilege credentials" : `${variant[0].toUpperCase()}${variant.slice(1)} credentials`;
     if (!isObject(entry) || !isHttpStatus(entry.expectedStatus)) return invalid(`${label} need an HTTP status from 100 to 599.`);
-    const auth = resolvePlaygroundRequest({ url, method: "GET", auth: entry.credentials }, bindings);
+    const auth = resolvePlaygroundRequest({ url, method: "GET", auth: entry.credentials }, bindings, local);
     if (!auth.ok) return invalid(`${label} need a supplied credential. ${auth.message}`);
     const authValue = auth.value.auth;
     if (!authValue) return invalid(`${label} need a supplied credential.`);
@@ -54,16 +54,16 @@ function validateAuthRules(input: unknown, base: RequestAuth | undefined, url: s
   return { ok: true, value: rules };
 }
 
-export function preparePlaygroundTests(config: unknown, bindings?: VariableBindings): Validation<TestCase[]> {
+export function preparePlaygroundTests(config: unknown, bindings?: VariableBindings, local = false): Validation<TestCase[]> {
   if (!isObject(config)) return invalid("The test configuration must be a JSON object.");
 
-  const baseRequest = resolvePlaygroundRequest(config.request, bindings);
+  const baseRequest = resolvePlaygroundRequest(config.request, bindings, local);
   if (!baseRequest.ok) return baseRequest;
   const payload = baseRequest.value.payload;
   if (payload?.kind === "binary" || (payload?.kind === "multipart" && payload.parts.some((part) => "file" in part))) {
     return invalid("File content cannot be reused in generated suites. Use Send or standalone response assertions for uploads.");
   }
-  const authRules = validateAuthRules(config.authRules, baseRequest.value.auth, baseRequest.value.url, bindings);
+  const authRules = validateAuthRules(config.authRules, baseRequest.value.auth, baseRequest.value.url, bindings, local);
   if (!authRules.ok) return authRules;
   const { successStatus, fields } = config;
   if (!isHttpStatus(successStatus)) return invalid("Expected successful status must be a whole number from 100 to 599.");

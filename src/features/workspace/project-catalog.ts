@@ -3,13 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { teamRequest, WorkspaceRequestError } from "./team-client";
 import type { CollectionSummary, ProjectSummary, RequestSummary } from "./workspace-data";
+import type { WorkspaceRole } from "./team-data";
 
 export function useProjectCatalog(workspaceId?: string, enabled = true) {
   const [revision, setRevision] = useState(0);
   const generation = useRef(0);
   const desiredRevision = useRef(0);
   const activeScope = useRef(workspaceId);
-  const [data, setData] = useState<{ scope?: string; projects: ProjectSummary[] | null; error: string; revision: number }>({
+  const [data, setData] = useState<{ scope?: string; projects: ProjectSummary[] | null; error: string; revision: number; role?: WorkspaceRole; denied?: boolean }>({
     scope: workspaceId, projects: null, error: "", revision: -1,
   });
   useEffect(() => {
@@ -18,16 +19,16 @@ export function useProjectCatalog(workspaceId?: string, enabled = true) {
     const controller = new AbortController();
     const read = ++generation.current;
     const accepted = () => !controller.signal.aborted && read === generation.current;
-    teamRequest<{ projects: ProjectSummary[] }>("projects", "GET", undefined, controller.signal, workspaceId)
-      .then(({ projects }) => {
+    teamRequest<{ projects: ProjectSummary[]; role?: WorkspaceRole }>("projects", "GET", undefined, controller.signal, workspaceId)
+      .then(({ projects, role }) => {
         if (accepted()) setData((previous) => accepted() ? { scope: workspaceId,
-          projects: retainPending(projects, previous.scope === workspaceId ? previous.projects : null), error: "", revision } : previous);
+          projects: retainPending(projects, previous.scope === workspaceId ? previous.projects : null), error: "", revision, role } : previous);
       })
       .catch((problem: unknown) => {
         if (!accepted()) return;
         const lostAccess = problem instanceof WorkspaceRequestError && [401, 403, 404].includes(problem.status);
         setData((previous) => accepted() ? ({
-          scope: workspaceId, projects: lostAccess || previous.scope !== workspaceId ? null : previous.projects, revision,
+          scope: workspaceId, projects: lostAccess || previous.scope !== workspaceId ? null : previous.projects, revision, denied: lostAccess,
           error: problem instanceof Error ? problem.message : "Could not load projects.",
         }) : previous);
       });
@@ -76,6 +77,7 @@ export function useProjectCatalog(workspaceId?: string, enabled = true) {
   }
   return { revision: matchingScope ? data.revision : -1, rememberRequest, forgetRequest, rememberCollection, forgetCollection, replaceProjects, relocateRequest,
     projects: matchingScope ? data.projects : null, error: matchingScope ? data.error : "",
+    role: matchingScope ? data.role : undefined, denied: matchingScope && data.denied,
     pending: enabled && (!matchingScope || data.revision !== revision), refresh };
 }
 

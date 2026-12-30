@@ -34,7 +34,10 @@ export function useSharing(settings: Sharing | undefined, scope: string) {
           <Button onClick={() => setReview(undefined)}>Close</Button>
           <Button variant="primary" onClick={() => {
             if (consent) approvals.delete(token);
-            else approvals.add(token);
+            else {
+              if (approvals.size >= 64) approvals.delete(approvals.values().next().value!);
+              approvals.add(token);
+            }
             listeners.forEach((listener) => listener());
             setReview(undefined);
           }}>{consent ? "Withdraw consent" : "Allow for this session"}</Button>

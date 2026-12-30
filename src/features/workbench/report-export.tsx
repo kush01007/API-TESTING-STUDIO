@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Download } from "lucide-react";
-import { studioJsonHeaders } from "@/features/account/account-client";
+import { studioClientHeaders } from "@/features/account/account-client";
 import { Button, LoadingState, Notice } from "@/features/playground/workspace-controls";
 import type { HistoryKind } from "@/features/workspace/history-data";
 import { reportDatasets, reportFormats, reportJUnitKinds, reportSections, type ReportDataset, type ReportFormat,
@@ -63,7 +63,7 @@ export function ReportExport({ workspaceId, scopes, label = "Export", reason = n
   </span>;
 }
 
-function download(url: string, filename: string) {
+export function download(url: string, filename: string) {
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
@@ -119,7 +119,7 @@ function ReportDialog({ format: initialFormat, scopes, workspaceId, close }: {
     setError(""); setPending(true);
     try {
       const response = await fetch("/api/workspace/reports", { method: "POST", signal: controller.signal,
-        headers: { ...studioJsonHeaders, [workspaceHeader]: workspaceId }, body: key, cache: "no-store" });
+        headers: { ...studioClientHeaders(), [workspaceHeader]: workspaceId }, body: key, cache: "no-store" });
       if (!response.ok) {
         const failure = await response.json().catch(() => null);
         throw new Error(failure?.message ?? "The report could not be generated. Try again.");

@@ -11,7 +11,7 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 export const MAX_RESPONSE_BYTES = 256 * 1024;
 
 export type RequestTransport = (input: { outgoing: Request; request: HttpRequest; bytes: number; signal: AbortSignal }) =>
-  Promise<{ response: Response; wireBytes?: number; redirects?: RedirectHop[] }>;
+  Promise<{ response: Response; wireBytes?: number; redirects?: RedirectHop[]; durationMs?: number; requestBytes?: number }>;
 
 export class TransportError extends Error {
   constructor(readonly failure: TransportFailure, message: string) { super(message); }
@@ -104,7 +104,7 @@ export async function executeRequest(request: HttpRequest, cancellation?: AbortS
     // Capture the target's redirect response without following it.
     if (cancellation?.aborted) return stopped(requestBytes);
     inspection?.outgoing?.(outgoing, requestBytes);
-    const { response, wireBytes, redirects } = inspection?.transport ? await inspection.transport({ outgoing, request, bytes: requestBytes, signal })
+    const { response, wireBytes, redirects, durationMs: elapsed, requestBytes: sent } = inspection?.transport ? await inspection.transport({ outgoing, request, bytes: requestBytes, signal })
       : { response: await fetch(outgoing, { signal, redirect: "manual" }), wireBytes: undefined, redirects: undefined };
     const { bytes, complete } = await captureBytes(response);
     if (cancellation?.aborted) return stopped(requestBytes);
@@ -130,11 +130,11 @@ export async function executeRequest(request: HttpRequest, cancellation?: AbortS
       statusCode: response.status,
       headers,
       ...body,
-      requestBytes,
+      requestBytes: sent ?? requestBytes,
       capture: { mediaType: withheld ? "" : type, bytes: bytes.byteLength, complete, binary: binary || withheld, ...(withheld && { withheld: true }), ...(!withheld && raster && { raster }),
         ...(wireBytes !== undefined && { wireBytes }) },
       ...(redirects?.length && { redirects }),
-      durationMs: performance.now() - startTime,
+      durationMs: elapsed ?? performance.now() - startTime,
     };
   } catch (error) {
     const durationMs = performance.now() - startTime;
@@ -144,6 +144,9 @@ export async function executeRequest(request: HttpRequest, cancellation?: AbortS
       return { kind: "timeout", message: `Request timed out after ${effectiveTimeout} ms.`, durationMs, requestBytes };
     }
 
+    if (error instanceof TransportError && (error.failure === "cancelled" || error.failure === "timeout")) {
+      return { kind: error.failure, message: error.message, durationMs, requestBytes };
+    }
     if (error instanceof TransportError) return { kind: error.failure === "invalid-url" || error.failure === "request-limit" ? "invalid-request" : "network-error",
       failure: error.failure, message: error.message, durationMs, requestBytes };
     return { kind: "network-error", message: "Could not complete the HTTP request.", durationMs, requestBytes };

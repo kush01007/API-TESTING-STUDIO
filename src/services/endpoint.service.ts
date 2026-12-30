@@ -76,8 +76,12 @@ export async function updateSavedRequest(tx: WorkspaceTransaction, access: Works
     if ("body" in patch && !("bodyText" in patch)) delete config.bodyText;
     fields = savedDraft({ method: previous.method ?? "GET", url: previous.url ?? "", timeoutMs: previous.timeoutMs, ...draft, config });
     // Source provenance belongs to the imported request, regardless of subsequent editor changes.
-    const discovery = previous.config && object(previous.config).discovery;
-    if (discovery && fields.config) Object.assign(fields.config, { discovery });
+    const metadata = previous.config && object(previous.config);
+    if (metadata && fields.config) {
+      for (const key of ["discovery", "inventory"]) {
+        if (metadata[key]) Object.assign(fields.config, { [key]: metadata[key] });
+      }
+    }
   }
   const request = await tx.savedRequest.update({
     where: { ...where, updatedAt }, data: { ...fields, ...(name !== undefined ? { name } : {}), updatedAt: new Date(Math.max(Date.now(), updatedAt.getTime() + 1)) },

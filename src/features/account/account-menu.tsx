@@ -7,7 +7,7 @@ import { Button } from "@/features/playground/workspace-controls";
 import { WorkspaceTooltip } from "@/features/playground/workspace-tooltip";
 import { ActionMenu } from "@/features/workbench/action-menu";
 import type { AccountIdentity } from "@/lib/auth";
-import { accountError, studioJsonHeaders } from "./account-client";
+import { accountError, sendAccountRequest } from "./account-client";
 import { withWorkbenchReturn } from "./workbench-return";
 import { AccountAvatar, accountInitials } from "./account-avatar";
 
@@ -36,7 +36,7 @@ export function AccountMenu({ user, beforeLeave, openSettings, workbench }: {
     setPending(true);
     setError("");
     try {
-      const response = await fetch("/api/auth/logout", { method: "POST", headers: studioJsonHeaders });
+      const response = await sendAccountRequest("logout");
       if (response.ok) { window.location.replace(withWorkbenchReturn("/login", Boolean(openSettings))); return; }
       (workbench?.reportError ?? setError)(await accountError(response));
     } catch {

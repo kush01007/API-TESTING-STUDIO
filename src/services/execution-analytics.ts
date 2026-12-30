@@ -23,9 +23,11 @@ export function analyticsScope(params: URLSearchParams) {
 
 export async function executionAnalytics(tx: WorkspaceTransaction, workspaceId: string, scope: ReturnType<typeof analyticsScope>) {
   const { projectId, from, to, timeZone } = scope;
-  if (!await tx.project.findUnique({ where: { id: projectId, workspaceId }, select: { id: true } })) throw workspaceNotFound();
+  // Authorization and aggregation share a snapshot. An authorized empty project still returns zero counts.
   const rows = await tx.$queryRaw<{ metrics: AnalyticsData }[]>`
-    WITH runs AS MATERIALIZED (
+    WITH project_scope AS MATERIALIZED (
+      SELECT id FROM "Project" WHERE id = ${projectId}::uuid AND "workspaceId" = ${workspaceId}::uuid
+    ), runs AS MATERIALIZED (
       SELECT r.id, r.kind, r.status, r."caseCount", r."assertionCount", r."assertionsPassed", r."regressionDetected",
              r.method, r.target, r."httpStatus", r."responseDurationMs",
              CASE WHEN r.kind = 'REGRESSION' AND r."httpStatus" IS NULL THEN r.evidence#>'{response,statusCode}' END AS legacy_status,
@@ -33,7 +35,7 @@ export async function executionAnalytics(tx: WorkspaceTransaction, workspaceId: 
              COALESCE(r."name", s."name", w."name", CASE WHEN br.id IS NOT NULL THEN b."name" END, r."kind"::text) AS label,
              to_char(timezone(${timeZone}::text, r."startedAt" AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day
       FROM "TestRun" r
-      JOIN "Project" p ON p."id" = r."projectId" AND p."workspaceId" = ${workspaceId}::uuid
+      JOIN project_scope p ON p."id" = r."projectId"
       LEFT JOIN "TestSuite" s ON s."id" = r."suiteId" AND s."projectId" = p."id"
       LEFT JOIN "Workflow" w ON w."id" = r."workflowId" AND w."projectId" = p."id"
       LEFT JOIN "RegressionBaseline" b ON b."id" = r."baselineId"
@@ -117,7 +119,8 @@ export async function executionAnalytics(tx: WorkspaceTransaction, workspaceId: 
       'httpStatuses', COALESCE((SELECT jsonb_agg(s ORDER BY status) FROM status_counts s), '[]'::jsonb),
       'slowest', COALESCE((SELECT jsonb_agg(s ORDER BY duration DESC, label) FROM slowest s), '[]'::jsonb),
       'failing', COALESCE((SELECT jsonb_agg(f ORDER BY failed DESC, label) FROM failing f), '[]'::jsonb)
-    ) AS metrics FROM outcomes o CROSS JOIN durations d
+    ) AS metrics FROM project_scope CROSS JOIN outcomes o CROSS JOIN durations d
   `;
+  if (!rows.length) throw workspaceNotFound();
   return rows[0].metrics;
 }

@@ -8,6 +8,7 @@ import { generateStudioWorkflow, type WorkflowOptions } from "@/features/workspa
 import { teamRequest } from "@/features/workspace/team-client";
 import type { WorkspaceSummary } from "@/features/workspace/team-data";
 import { Blank, Dialog } from "./controls";
+import { LocalAgents } from "./local-agents";
 import { ActionMenu } from "./action-menu";
 
 type Choice = { id: string; name: string };
@@ -113,7 +114,9 @@ export function CiSettings({ workspace, view, initialSetup }: { workspace: Works
 
   const commands = definition ? `studio run ${kind} --server ${origin} --id ${definition}${environment ? ` --environment ${environment}` : ""}${caseId ? ` --case ${caseId}` : ""} --json-out studio.json --junit-out studio.xml`
     : `studio list suites --server ${origin}`;
-  const yamlText = generateStudioWorkflow({ repository, sha, project, definition, environment, caseId, kind,
+  const [contracts, setContracts] = useState(false);
+  const [breaking, setBreaking] = useState(false);
+  const yamlText = generateStudioWorkflow({ repository, sha, project, definition, environment, caseId, kind, contracts, breaking,
     branches: branchText.split(",").map((name) => name.trim()).filter(Boolean), push, pull, cancelSuperseded, allowFailure, timeout });
   function download() {
     const url = URL.createObjectURL(new Blob([yamlText], { type: "text/yaml" }));
@@ -125,6 +128,7 @@ export function CiSettings({ workspace, view, initialSetup }: { workspace: Works
   }
   const definitions = catalog?.[{ suite: "suites", workflow: "workflows", regression: "baselines" }[kind] as keyof Catalog] ?? [];
   return <div className="dp-ci-stack">
+    {view === "integrations" && <LocalAgents />}
     {error && !dialog && <Notice tone="error" action={<Button onClick={() => { setError(""); setRetry((value) => value + 1); }}>Retry</Button>}>{error}</Notice>}
     {view === "tokens" ? <>
       <div className="dp-ci-actions"><Button onClick={() => setDialog({ action: "create" })} disabled={!projects?.length}>Create token</Button></div>
@@ -142,7 +146,7 @@ export function CiSettings({ workspace, view, initialSetup }: { workspace: Works
         </tbody></table></div>}
     </> : <>
       <section><h3>CLI</h3><p>Install the released package or the verified tarball, then sign in using an access token from this workspace.</p>
-        <div className="dp-ci-actions"><code>npm install -g api-testing-studio-cli@0.1.0</code><CopyButton label="Copy install command" text="npm install -g api-testing-studio-cli@0.1.0" /></div>
+        <div className="dp-ci-actions"><code>npm install -g ./api-testing-studio-cli-0.2.0.tgz</code><CopyButton label="Copy install command" text="npm install -g ./api-testing-studio-cli-0.2.0.tgz" /></div>
         <div className="dp-ci-actions"><code>studio auth login --server {origin}</code><CopyButton label="Copy login command" text={`studio auth login --server ${origin}`} /></div>
       </section>
       <div className="dp-aligned-form">
@@ -156,6 +160,7 @@ export function CiSettings({ workspace, view, initialSetup }: { workspace: Works
       <div className="dp-ci-actions"><code>{commands}</code><CopyButton label="Copy CLI command" text={commands} /></div>
       <section><h3>GitHub Actions</h3><p>Add a GitHub secret named <code>STUDIO_TOKEN</code> and a repository variable named <code>STUDIO_SERVER</code>. Pin the reusable workflow to its published commit SHA.</p>
         <p>For a private tarball release, configure <code>STUDIO_CLI_TARBALL</code> and <code>STUDIO_CLI_SHA256</code> as repository variables.</p>
+        <p>For private APIs, set <code>STUDIO_LOCAL_DEVICE</code> to your scoped headless device ID and use a personal project token.</p>
         <div className="dp-aligned-form">
           <Field label="Studio workflow repository"><input className="studio-control" placeholder="owner/repository" value={repository} onChange={(event) => setRepository(event.target.value)} /></Field>
           <Field label="Workflow commit SHA"><input className="studio-control" value={sha} maxLength={40} onChange={(event) => setSha(event.target.value)} /></Field>
@@ -167,6 +172,8 @@ export function CiSettings({ workspace, view, initialSetup }: { workspace: Works
           <label><input type="checkbox" checked={pull} onChange={(event) => setPull(event.target.checked)} /> Trusted pull requests</label>
           <label><input type="checkbox" checked={cancelSuperseded} onChange={(event) => setCancel(event.target.checked)} /> Cancel superseded runs</label>
           <label><input type="checkbox" checked={allowFailure} onChange={(event) => setAllowFailure(event.target.checked)} /> Continue on failure</label>
+          <label><input type="checkbox" checked={contracts} onChange={(event) => setContracts(event.target.checked)} /> Fail on contract violations</label>
+          <label><input type="checkbox" checked={breaking} onChange={(event) => setBreaking(event.target.checked)} /> Check for breaking changes</label>
         </div>
       </section>
       {yamlText ? <><JsonEditor value={yamlText} onChange={() => {}} label="Workflow YAML" disabled compact sourceLanguage={yamlLanguage} />
@@ -193,7 +200,7 @@ export function CiSettings({ workspace, view, initialSetup }: { workspace: Works
       </form>
     </Dialog>}
     {secret && <Dialog title="Copy your access token" description="This is the only time the token is shown." close={() => setSecret("")} restoreFocus>
-      <input className="studio-control dp-ci-secret" value={secret} aria-label="New access token" readOnly />
+      <input className="studio-control dp-ci-secret" value={secret} aria-label="New access token" autoComplete="off" spellCheck={false} readOnly />
       <div className="dp-ci-actions"><CopyButton label="Copy token" text={secret} /><Button onClick={() => setSecret("")}>Done</Button></div>
     </Dialog>}
   </div>;

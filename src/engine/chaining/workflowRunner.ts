@@ -45,7 +45,7 @@ export async function runWorkflow(config: WorkflowConfig, checkRequest?: Request
     try {
       if (remaining() < 1) throw new Error("The chain reached its total timeout.");
       if (step.assertions.length === 0) throw new Error("The step needs an assertion.");
-      const resolved = resolveRequest(step.request, bindings, { disabled, unconfigured, secrets, privateValues });
+      const resolved = resolveRequest(step.request, bindings, { local: environment?.local, disabled, unconfigured, secrets, privateValues });
       const checked = checkRequest?.(resolved);
       if (checked && !checked.ok) throw new Error(checked.message);
       const request = checked?.value ?? resolved;

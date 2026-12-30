@@ -7,8 +7,10 @@ import { RequestTimeoutDialog } from "@/features/playground/request-timeout-dial
 import type { RequestDraft } from "@/features/playground/request-draft";
 import type { useProjectEnvironments } from "@/features/workspace/environment-client";
 import { EnvironmentUrlPreview } from "@/features/workspace/environment-panel";
+import { TargetSelector, useAgent } from "./local-agents";
 import type { WorkspaceSection } from "@/features/workspace/workspace-location";
 import type { RequestTool } from "./request-tools";
+import { ContractButton, ContractEvidence } from "./contract-entry";
 import { ActionMenu } from "./action-menu";
 import type { AssistantAttachment } from "@/ai/assistant-data";
 import { useAssistantEntry } from "./assistant-entry";
@@ -52,9 +54,10 @@ export function RequestEditor({ tab, workspaceId, executionAvailable, redirectLi
   const fieldInPanel = field === "headers" || field === "params" || field === "body" || field === "auth" || field === "path" || field === "cookies";
   const selectedSection = tab.requestSection ?? ((draft.method !== "GET" && draft.method !== "HEAD" && draft.bodyText) ? "body" : "headers");
   const hiddenFieldIssue = fieldInPanel && (view !== "request" || layout === "request-collapsed" || layout === "response-max" || selectedSection !== field || (field === "body" && (draft.method === "GET" || draft.method === "HEAD")));
+  const agent = useAgent();
   const roleReason = canEdit ? undefined : "An editor role is required.";
   const sendReason = roleReason ?? (readOnly ? "Wait for the workspace change to finish." : busy ? "A request is in progress in this tab."
-    : !executionAvailable ? "API execution is unavailable for this workspace." : !environments.runnable ? "Wait for the environment to load or retry loading it." : undefined);
+    : !agent?.targetRestored ? "Choose an execution target." : !executionAvailable ? "API execution is unavailable for this workspace." : !environments.runnable ? "Wait for the environment to load or retry loading it." : undefined);
   return <div className="dp-active-editor" data-request-tool={view} role="tabpanel" id="dp-active-request" aria-labelledby={`dp-request-tab-${tab.id}`}>
     <header className="dp-request-header">
       <div className="dp-context">
@@ -68,6 +71,7 @@ export function RequestEditor({ tab, workspaceId, executionAvailable, redirectLi
             </ActionButton> : <span className="dp-title-name">{tab.name}</span>}</h1>}</div>
         </div>
         <div className="dp-context-actions">
+          <TargetSelector busy={busy} url={draft.url} />
           <Dropdown label="Environment" value={environments.data?.activeId ?? ""} options={[{ value: "", label: "No environment" },
             ...(environments.data?.environments.map(({ id, name }) => ({ value: id, label: name })) ?? [])]}
             className="dp-environment-choice" prefix={<span className="dp-dot" aria-hidden="true"
@@ -80,6 +84,7 @@ export function RequestEditor({ tab, workspaceId, executionAvailable, redirectLi
             title="Save request · Ctrl S" reason={roleReason ?? (writeInProgress ? "A workspace change is already in progress."
               : naming ? "Confirm the request name first." : tab.savedId && !dirty ? "The request is already saved." : undefined)}
             onClick={() => save()}><Save size={14} /><span>Save</span></ActionButton>
+          {tab.recovered && <span className="dp-save-status" role="status" title="Review this draft before saving.">Recovered</span>}
           <span id="dp-request-save-status" className="dp-save-status" data-state={saveState} role="status"
             title={saveState === "failed" ? saveFailure?.message : saveLabel}>
             {saveState === "saved" && <Check size={13} aria-hidden="true" />}
@@ -120,7 +125,7 @@ export function RequestEditor({ tab, workspaceId, executionAvailable, redirectLi
         </ActionButton>
         {busy && <Button onClick={cancel}>Cancel</Button>}
       </form>
-      {!issue && <EnvironmentUrlPreview template={draft.url} catalog={environments} />}
+      {!issue && <EnvironmentUrlPreview template={draft.url} catalog={environments} local={agent?.local} />}
       {issue && (!issue.field || issue.field === "url" || issue.field === "timeout") && <p id={issue.field === "url" ? "dp-url-error" : undefined} className="dp-field-error" role="alert">{issue.message}</p>}
       {hiddenFieldIssue && issue && <p className="dp-field-error flex flex-wrap items-center gap-2" role="alert">{issue.message}
         <Button variant="quiet" onClick={() => { navigate("request"); setLayout("split"); if (fieldInPanel) selectRequest(field); }}>Review configuration</Button>
@@ -133,7 +138,10 @@ export function RequestEditor({ tab, workspaceId, executionAvailable, redirectLi
     <nav className="dp-editor-nav" aria-label="Request tools">
       {([["request", "Request"], ["assertions", "Assertions"], ["tests", "Tests"], ["regression", "Regression"]] as const).map(([id, label]) =>
         <button key={id} type="button" aria-current={view === id ? "page" : undefined} onClick={() => navigate(id)}>{label}</button>)}
+      <ContractButton request={tab.savedId} />
     </nav>
+    {tab.reply && view === "request" && <ContractEvidence workspaceId={workspaceId} projectId={tab.projectId}
+      run={(tab.reply.result as { runId?: string }).runId} />}
     {tab.reply && (view !== "request" || layout === "request-max" || layout === "response-collapsed") && <div className="dp-result-notice">
       <span role="status">{stale ? "The previous result may be outdated." : "Execution result available."}</span>
       <Button variant="quiet" onClick={() => { navigate("request"); setLayout("split"); }}>View response</Button>

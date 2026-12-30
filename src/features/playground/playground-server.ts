@@ -4,7 +4,7 @@
 
 import { currentUser } from "@/lib/auth";
 import { invalid, jsonResponse, readJson, type Validation } from "@/lib/http";
-import { isStudioRequest } from "@/lib/security/studioRequest";
+import { isStudioRequest, matchesAccount } from "@/lib/security/studioRequest";
 import { workspaceDb } from "@/lib/db";
 import { workspaceHeader } from "@/features/workspace/team-data";
 import { idOf, WorkspaceInputError } from "@/features/workspace/workspace-data";
@@ -13,6 +13,10 @@ import { environmentBindings } from "@/services/environment.service";
 import { environmentHeader, environmentRevisionHeader, projectHeader } from "@/features/workspace/environment-data";
 import { EnvironmentSecretError } from "@/lib/security/environment-secrets";
 import { resolveRequest, type VariableBindings } from "@/engine/chaining/variableResolver";
+import { randomUUID } from "node:crypto";
+import type { LocalScope } from "@/engine/local/protocol";
+import { authorizedDevice } from "@/services/local-agents";
+import { historyProjectHeader, executionHeader } from "@/features/workspace/history-data";
 import type { HttpRequest, JsonValue, RequestAuth } from "@/engine/types/request.types";
 import { bodyContentType, checkedCookies, checkedPayload, MAX_TEXT_BYTES } from "@/engine/executor/requestPayload";
 import { validateXmlDocument } from "@/engine/executor/xmlShape";
@@ -66,31 +70,48 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 
 async function readPlaygroundInput(request: Request, maxBytes: number | undefined, executes: boolean, useEnvironment: boolean): Promise<Validation<{
   data: unknown; bindings?: VariableBindings; secretValues: JsonValue[]; workspaceId?: string; userId: string;
-  executionSessionId?: string; resolvedEnvironmentRevision?: string;
+  executionSessionId?: string; resolvedEnvironmentRevision?: string; local?: LocalScope;
 }>> {
+  const device = request.headers.get("x-studio-device");
   const config = useEnvironment ? externalConfiguration() : undefined;
-  if (process.env.NODE_ENV !== "development" && !config) return invalid("API execution is unavailable on this server.", 404);
+  if (process.env.NODE_ENV !== "development" && !config && device === null) return invalid("API execution is unavailable on this server.", 404);
   if (!isStudioRequest(request)) return invalid("A same-origin request is required.", 403);
   try {
-    const user = await currentUser(config?.control === "postgres");
-    if (!user) return invalid("Sign in to continue.", 401);
+    const user = await currentUser(device !== null || config?.control === "postgres");
+    if (!user || !matchesAccount(request, user.id)) return invalid("Sign in again to continue.", 401);
     if (!user.emailVerified) return invalid("Verify your email before using the playground.", 403);
     const selectedWorkspace = request.headers.get(workspaceHeader);
     const workspaceId = selectedWorkspace === null ? undefined : idOf(selectedWorkspace);
-    const actor = { workspaceId, userId: user.id, executionSessionId: user.executionSessionId };
+    let local: LocalScope | undefined;
+    if (device !== null) {
+      if (!workspaceId || !user.executionSessionId) return invalid("Select a workspace and project for Local Agent execution.");
+      const projectId = idOf(request.headers.get(historyProjectHeader));
+      const path = new URL(request.url).pathname;
+      const kind = path.endsWith("/assert") ? "assert" : path.endsWith("/regression") ? "baselines" :
+        path.endsWith("/workflows/run") ? "workflows" : path.includes("/tests/") ? "suites" : "request";
+      local = { userId: user.id, workspaceId, projectId, deviceId: idOf(device), kind, source: "LOCAL",
+        sessionId: user.executionSessionId, executionId: idOf(request.headers.get(executionHeader) ?? randomUUID()),
+        retain: request.headers.get("x-studio-retain") === "1" };
+      if (!path.endsWith("/cancel")) {
+        const agent = await authorizedDevice(workspaceDb(), local, executes);
+        local.deviceName = agent.name;
+      }
+      if (request.headers.has(environmentHeader) && request.headers.get(projectHeader) !== projectId) return invalid("Choose an environment in this project.");
+    }
+    const actor = { local, workspaceId, userId: user.id, executionSessionId: user.executionSessionId };
     // The unscoped sandbox accepts independent drafts. A selected workspace must authorize each run anew.
     if (workspaceId !== undefined) await workspaceAccess(workspaceDb(), workspaceId, user.id, executes ? "edit" : "view");
     const input = await readJson(request, maxBytes);
     if (!input.ok) return input;
     const environmentId = useEnvironment ? request.headers.get(environmentHeader) : null;
-    if (environmentId === null) return { ok: true, value: { ...actor, data: input.value, secretValues: [] } };
+    if (environmentId === null) return { ok: true, value: { ...actor, data: input.value, secretValues: [], ...(local && { bindings: { values: new Map(), local: true } }) } };
     if (!workspaceId) return invalid("Choose a workspace and project before using an environment.");
     // Recheck membership after reading the body and before loading any stored variables.
     const environment = await environmentBindings(workspaceDb(), workspaceId, {
       environmentId: idOf(environmentId), projectId: idOf(request.headers.get(projectHeader)),
       revision: request.headers.get(environmentRevisionHeader) ?? undefined,
     }, executes ? "execute" : "preview", user.id);
-    return { ok: true, value: { ...actor, data: input.value, ...environment } };
+    return { ok: true, value: { ...actor, data: input.value, ...environment, ...(local && { bindings: { ...environment.bindings, local: true } }) } };
   } catch (error) {
     if (error instanceof WorkspaceInputError) return invalid(error.message);
     if (error instanceof EnvironmentSecretError) return invalid(error.message, 503);
@@ -125,10 +146,10 @@ export function requestAuthTemplate(value: unknown): RequestAuth | undefined | f
   return false;
 }
 
-export function resolvePlaygroundRequest(config: unknown, bindings?: VariableBindings): Validation<HttpRequest> {
-  if (!isObject(config) || typeof config.url !== "string" || typeof config.method !== "string") return validatePlaygroundRequest(config);
+export function resolvePlaygroundRequest(config: unknown, bindings?: VariableBindings, local = false): Validation<HttpRequest> {
+  if (!isObject(config) || typeof config.url !== "string" || typeof config.method !== "string") return validatePlaygroundRequest(config, local);
   try {
-    if (!JSON.stringify(config).includes("{{")) return validatePlaygroundRequest(config);
+    if (!JSON.stringify(config).includes("{{")) return validatePlaygroundRequest(config, local);
     const { url, method, auth, body, headers, timeoutMs, maxRedirects } = config;
     const credentials = requestAuthTemplate(auth);
     if (credentials === false) return invalid("Choose a supported authentication scheme.");
@@ -140,7 +161,7 @@ export function resolvePlaygroundRequest(config: unknown, bindings?: VariableBin
       maxRedirects: maxRedirects as number | undefined,
       auth: credentials, headers: headers as HttpRequest["headers"],
       payload: checkedPayload(config.payload), cookies: checkedCookies(config.cookies, false) };
-    return validatePlaygroundRequest(resolveRequest(template, bindings?.values ?? new Map(), bindings));
+    return validatePlaygroundRequest(resolveRequest(template, bindings?.values ?? new Map(), bindings), local);
   } catch (error) {
     return invalid(error instanceof RangeError ? "The request is too deeply nested or too large." :
       error instanceof Error ? error.message : "Could not resolve request variables.");
@@ -160,7 +181,7 @@ function hasFiniteNumbers(value: unknown): value is JsonValue {
   return true;
 }
 
-export function validatePlaygroundRequest(config: unknown): Validation<HttpRequest> {
+export function validatePlaygroundRequest(config: unknown, local = false): Validation<HttpRequest> {
   if (!isObject(config)) return invalid("The request configuration must be a JSON object.");
 
   const { method, url, headers, body, auth, timeoutMs = DEFAULT_TIMEOUT_MS, maxRedirects } = config;
@@ -175,7 +196,7 @@ export function validatePlaygroundRequest(config: unknown): Validation<HttpReque
   } catch {
     return invalid("Enter a valid absolute API URL using HTTP or HTTPS without embedded credentials.");
   }
-  if (!developmentSandbox(target)) {
+  if (!local && !developmentSandbox(target)) {
     const external = externalConfiguration();
     if (!external) return invalid(process.env.NODE_ENV === "development" ?
       `External API execution is unavailable. Requests must target the local sandbox at ${SANDBOX_ORIGIN}.` : "External API execution is unavailable on this server.");

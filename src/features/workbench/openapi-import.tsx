@@ -4,9 +4,10 @@
 
 "use client";
 
-import { studioJsonHeaders } from "@/features/account/account-client";
+import { studioClientHeaders } from "@/features/account/account-client";
 import { useEffect, useRef, useState } from "react";
 import { AssistantAction } from "./assistant-entry";
+import { ContractButton } from "./contract-entry";
 import { ArrowUpRight, FileUp, Plus, ScanLine } from "lucide-react";
 import type { ImportedOperation } from "@/lib/imports/openApiMapping";
 import { HTTP_METHODS, SANDBOX_ORIGIN } from "@/features/playground/playground-config";
@@ -132,7 +133,7 @@ export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessErr
     setLoading(true);
     try {
       if (new TextEncoder().encode(source).length > 128 * 1024) throw new Error("Use a specification no larger than 128 KiB.");
-      const response = await fetch("/api/imports/openapi", { method: "POST", headers: studioJsonHeaders,
+      const response = await fetch("/api/imports/openapi", { method: "POST", headers: studioClientHeaders(),
         body: JSON.stringify({ source, format: sourceFormat, advanced: true }), signal: current.signal });
       const data: { operations?: ImportedOperation[]; message?: string } = await response.json();
       if (current.signal.aborted || activeUpload.current !== current) return;
@@ -201,6 +202,7 @@ export function OpenApiImport({ onApply, onReview, readOnly = false, onAccessErr
         onDragLeave={(event) => {if(!event.dataTransfer.types.includes("Files"))return;dragDepth.current=Math.max(0,dragDepth.current-1);if(!dragDepth.current)setDragging(false);}}
         onDrop={(event) => {if(!event.dataTransfer.types.includes("Files"))return;event.preventDefault();dragDepth.current=0;setDragging(false);void upload(event.dataTransfer.files);}}>
         <div className="dp-pane-heading"><div><h2>API specification</h2><p>OpenAPI 3.0 / 3.1 · Up to 128 KiB</p></div><div className="dp-actions">
+          {spec.trim() && !readOnly && <ContractButton draft={{ source: spec, format, file: fileName || undefined }} />}
           <AssistantAction label="Explain specification" disabled={!spec.trim() || new TextEncoder().encode(spec).length > 128 * 1024}
             prompt="Explain the supplied API operations, expected inputs and outputs, and important functional testing gaps."
             attachments={() => [{ kind: "openapi", value: spec }]} />

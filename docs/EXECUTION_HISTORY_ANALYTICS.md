@@ -1,5 +1,9 @@
 # Execution History and Analytics
 
+[Local Agent](LOCAL_AGENT.md) runs retain metadata and contract verdicts by default. Enable Sync evidence before execution for redacted response details. Local replay requires a new run from the editor.
+
+See [API coverage and failure diagnosis](API_COVERAGE.md) for the Coverage tab, failure groups and comparable execution rules.
+
 ## Workbench
 
 - **History** lists API requests, test suites, individual cases, response assertions, workflows and regression comparisons. Search accepts an execution name, HTTP method or redacted URL. Project, environment, type, outcome and local calendar dates can be combined. Timestamp and duration sorting use a stable ID tie-breaker. The server returns up to 30 entries at a time.

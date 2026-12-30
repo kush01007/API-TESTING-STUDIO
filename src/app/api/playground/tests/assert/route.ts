@@ -19,7 +19,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!isObject(data)) return playgroundJson({ message: "Send a request and its response assertions." }, 400);
   try { return await withExecution(request, input.value, async (signal, permit) => {
   const scope = await executionHistoryScope(request, input.value);
-  const checked = resolvePlaygroundRequest(data.request, bindings);
+  const checked = resolvePlaygroundRequest(data.request, bindings, !!input.value.local);
   if (!checked.ok) return playgroundJson({ message: playgroundRedactor([], secretValues).text(checked.message) }, checked.status);
   const assertions = checkPlaygroundAssertions(data.assertions, checked.value);
   const redact = playgroundRedactor([checked.value], secretValues);

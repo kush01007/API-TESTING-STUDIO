@@ -30,7 +30,7 @@ export async function writeBaseline(tx: WorkspaceTransaction, access: WorkspaceA
   const input = data.definition === undefined ? {} : object(data.definition);
   const options = checkedRegressionOptions(input.options ?? baseline?.options);
   const snapshot = (input.snapshot ?? baseline?.snapshot) as HttpResponse;
-  if (!snapshot || snapshot.kind !== "response") throw new WorkspaceInputError("Capture a sandbox response before saving a baseline.");
+  if (!snapshot || snapshot.kind !== "response") throw new WorkspaceInputError("Capture a response before saving a baseline.");
   const fingerprint = input.snapshot === undefined && baseline ? baseline.fingerprint : verifiedSnapshot(access.userId, access.id, input.receipt, snapshot);
   if (!fingerprint) throw new WorkspaceInputError("Send the request again to capture fresh trusted evidence.");
   try { validateRegressionSnapshot(snapshot); detectRegression(snapshot, snapshot, options); }

@@ -10,6 +10,7 @@ const wholePlaceholder = new RegExp(`^${placeholder}$`);
 const maxResolvedSize = 64 * 1024;
 
 export type VariableBindings = {
+  local?: boolean;
   values: ReadonlyMap<string, JsonValue>;
   disabled?: ReadonlySet<string>;
   secrets?: ReadonlySet<string>;
@@ -42,6 +43,7 @@ function createResolver(variables: ReadonlyMap<string, JsonValue>, options: Omit
     if (options.disabled?.has(name)) throw new Error(`Variable ${name} is disabled.`);
     if (options.unconfigured?.has(name)) throw new Error(`Set a value for secret variable ${name}.`);
     const value = variables.get(name);
+    if (options.local && /^LOCAL_[A-Z][A-Z0-9_]{0,50}$/.test(name)) return "__STUDIO_" + name + "__";
     if (value === undefined) throw new Error(`Variable ${name} is missing or has not been extracted.`);
     return value;
   }
@@ -51,7 +53,7 @@ function createResolver(variables: ReadonlyMap<string, JsonValue>, options: Omit
     if (remaining.includes("{{")) throw new Error("Use {{variableName}} for substitutions.");
     charge(remaining.length);
     return template.replace(new RegExp(placeholder, "g"), (_match, name: string) => {
-      if (publicField && options.secrets?.has(name)) throw new Error(`Secret variable ${name} cannot be used in a URL or parameter name.`);
+      if (publicField && (options.secrets?.has(name) || options.local && name.startsWith('LOCAL_'))) throw new Error(`Secret variable ${name} cannot be used in a URL or parameter name.`);
       const value = valueFor(name);
       if (value !== null && typeof value === "object") throw new Error(`Variable ${name} is not a scalar value.`);
       const scalar = String(value);

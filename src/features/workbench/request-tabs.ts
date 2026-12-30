@@ -16,6 +16,7 @@ export type RequestTab = {
   saved?: { name: string; revision: string; content?: SavedDraft };
   incomplete?: boolean;
   editedAt?: number;
+  recovered?: boolean;
   saveFailure?: { snapshot: string; message: string; field?: DraftField; revisionConflict?: string };
   imported?: ImportedOperation;
   requestSection?: RequestSection; responseSection?: ResponseSection;
@@ -89,13 +90,13 @@ export function tabFromSaved(projectId: string, saved: SavedRequest): RequestTab
 
 export function changeDraft(tab: RequestTab, patch: Partial<RequestDraft>, editedAt = Date.now()): RequestTab {
   const draft = { ...tab.draft, ...patch };
-  return draftKey({ ...tab, draft }) === draftKey(tab) ? tab : { ...tab, draft, revision: tab.revision + 1, editedAt };
+  return draftKey({ ...tab, draft }) === draftKey(tab) ? tab : { ...tab, draft, revision: tab.revision + 1, editedAt, recovered: false };
 }
 
 export function saveSnapshot(tab: RequestTab, snapshot: RequestTab, written: { id: string; revision: string }, folderId: string | null | undefined,
   name: string, content?: SavedDraft): RequestTab {
   if (tab.instance !== snapshot.instance) return tab;
-  return { ...tab, savedId: written.id, folderId: folderId ?? undefined, needsSecrets: content?.config.needsSecrets, incomplete: !content,
+  return { ...tab, recovered: false, savedId: written.id, folderId: folderId ?? undefined, needsSecrets: content?.config.needsSecrets, incomplete: !content,
     name: tab.name === snapshot.name ? name : tab.name, baseline: draftKey({ ...snapshot, name }),
     saved: { name, revision: written.revision, content }, saveFailure: undefined };
 }

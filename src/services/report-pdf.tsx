@@ -156,7 +156,17 @@ function reportSections(report: ReportData, selected: ReportSection[]) {
 type PdfRow = { cells: string[]; height: number; header?: boolean; colors?: string[] };
 type PdfBlock = { title: string; widths: number[]; rows: PdfRow[]; codeColumn?: number };
 
-export async function renderReportPdf(report: ReportData, contents: ReportSection[]) {
+export function renderReportPdf(report: ReportData, contents: ReportSection[]) {
+  const single = report.type === "executions" && report.runs.length === 1 ? report.runs[0] : null;
+  const title = report.type === "analytics" ? "Execution analytics" : single ? historyKinds[single.kind] + " report" : "Execution History report";
+  const subtitle = report.type === "analytics" ? [report.project, `${iso(report.from)} to ${iso(report.toExclusive)} (exclusive)`, `Local calendar: ${report.timeZone}`]
+    : single ? [single.name, single.project + (single.environment ? " · " + single.environment : ""), iso(single.startedAt)]
+      : [`${report.runs.length} retained executions`, report.scope === "filtered" ? "All matching History filters" : "Selected History executions",
+        ...(report.cutoff ? ["Snapshot: " + iso(report.cutoff)] : [])];
+  return renderTablePdf(title, subtitle, report.generatedAt, reportSections(report, contents));
+}
+
+export async function renderTablePdf(title: string, subtitle: string[], generatedAt: string, sections: ReturnType<typeof reportSections>) {
   const regular = { fontFamily: family, fontWeight: 400 };
   const bold = { fontFamily: family, fontWeight: 700 };
   const codeFace = { fontFamily: mono, fontWeight: 400 };
@@ -194,12 +204,6 @@ export async function renderReportPdf(report: ReportData, contents: ReportSectio
     }
     return codeBlock ? wrapped.map((line) => line.replace(/^ +/, (spaces) => "\u00a0".repeat(spaces.length))) : wrapped;
   }
-  const single = report.type === "executions" && report.runs.length === 1 ? report.runs[0] : null;
-  const title = report.type === "analytics" ? "Execution analytics" : single ? historyKinds[single.kind] + " report" : "Execution History report";
-  const subtitle = report.type === "analytics" ? [report.project, `${iso(report.from)} to ${iso(report.toExclusive)} (exclusive)`, `Local calendar: ${report.timeZone}`]
-    : single ? [single.name, single.project + (single.environment ? " · " + single.environment : ""), iso(single.startedAt)]
-      : [`${report.runs.length} retained executions`, report.scope === "filtered" ? "All matching History filters" : "Selected History executions",
-        ...(report.cutoff ? ["Snapshot: " + iso(report.cutoff)] : [])];
   const masthead = subtitle.flatMap((label) => lines(label, width));
   const mastheadHeight = Math.max(101, 62 + masthead.length * 13);
   const pages: PdfBlock[][] = [[]];
@@ -210,7 +214,7 @@ export async function renderReportPdf(report: ReportData, contents: ReportSectio
     pages.push([]);
     available = 730;
   };
-  for (const source of reportSections(report, contents)) {
+  for (const source of sections) {
     // Widths are normalized to the portrait content box, including wide analytics tables.
     const total = source.widths.reduce((sum, size) => sum + size, 0);
     const widths = source.widths.map((size) => size * width / total);
@@ -244,7 +248,7 @@ export async function renderReportPdf(report: ReportData, contents: ReportSectio
     }
   }
   if (!pages[0].length) pages[0].push({ title: "Report contents", widths: [width], rows: [{ cells: ["No optional sections selected."], height: 24 }] });
-  return renderToBuffer(<Document title={title} author="API Testing Studio" creator="API Testing Studio" creationDate={new Date(report.generatedAt)}>
+  return renderToBuffer(<Document title={title} author="API Testing Studio" creator="API Testing Studio" creationDate={new Date(generatedAt)}>
     {pages.map((blocks, page) => <Page key={page} size="A4" style={styles.page} wrap={false}>
       {page === 0 && <View style={{ height: mastheadHeight, borderBottomWidth: 0.7, borderBottomColor: border }}>
         <Text style={styles.brand}>API Testing Studio</Text>
@@ -260,7 +264,7 @@ export async function renderReportPdf(report: ReportData, contents: ReportSectio
           </View>)}
         </View>)}
       </View>)}
-      <View style={styles.footer}><Text>API Testing Studio</Text><Text>Generated {iso(report.generatedAt)}</Text><Text>Page {page + 1} of {pages.length}</Text></View>
+      <View style={styles.footer}><Text>API Testing Studio</Text><Text>Generated {iso(generatedAt)}</Text><Text>Page {page + 1} of {pages.length}</Text></View>
     </Page>)}
   </Document>);
 }

@@ -20,7 +20,7 @@ const settingsGroups = [
     { id: "members", label: "Members", icon: UsersRound, description: "Review who has access to this workspace." },
     { id: "invitations", label: "Invitations", icon: Mail, description: "Manage pending access to this workspace." },
     { id: "activity", label: "Activity", icon: Activity, description: "Review recent workspace changes." },
-    { id: "integrations", label: "Integrations", icon: Braces, description: "Set up terminal and GitHub Actions execution." },
+    { id: "integrations", label: "Integrations", icon: Braces, description: "Set up Local Agents, terminal and GitHub Actions." },
     { id: "ai", label: "AI", icon: MessageSquare, description: "Configure test generation, provider access and privacy." },
     { id: "notifications", label: "Notifications", icon: Bell, description: "Manage preferences, alert rules and delivery channels." },
   ] },

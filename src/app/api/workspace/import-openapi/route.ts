@@ -34,7 +34,10 @@ export function POST(request: Request) {
       if (server === undefined) throw new WorkspaceInputError("Choose a documented server for every selected operation.");
       const { url, headers, queries, bodyText, advanced } = importedRequestValues(operation, server);
       const draft = savedDraft({ method: operation.method, url, config: { headers, queries, bodyText, advanced, auth: { type: "none" } } });
-      return { name: nameOf(`${operation.method} ${operation.path}`.slice(0, 100)), draft };
+      const inventory = { kind: "OpenAPI", key: operation.method + " " + operation.path,
+        success: operation.successStatus, invalid: operation.invalidStatus,
+        fields: operation.fields.slice(0, 24).map(({ field, expectedType, ...rules }) => ({ name: field, type: expectedType, ...rules })) };
+      return { name: nameOf(`${operation.method} ${operation.path}`.slice(0, 100)), draft, inventory };
     });
     const projectId = idOf(project);
     const collectionId = folder === null ? null : idOf(folder);
@@ -51,7 +54,10 @@ export function POST(request: Request) {
           name = entry.name.slice(0, 100 - suffix.length) + suffix;
         }
         names.add(name.toLowerCase());
-        requests.push({ ...await createSavedRequest(tx, access, projectId, collectionId, name, entry.draft), name });
+        const saved = await createSavedRequest(tx, access, projectId, collectionId, name, entry.draft);
+        await tx.savedRequest.update({ where: { id: saved.id, projectId },
+          data: { config: JSON.parse(JSON.stringify({ ...entry.draft.config, inventory: entry.inventory })) } });
+        requests.push({ ...saved, name });
       }
       return { requests };
     });

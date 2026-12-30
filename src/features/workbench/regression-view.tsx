@@ -13,11 +13,13 @@ import type { HttpResponse } from "@/engine/types/response.types";
 import { SANDBOX_ORIGIN } from "@/features/playground/playground-config";
 import { executePlaygroundRequest, historyHeaders } from "@/features/playground/playground-request-client";
 import { beginExecution } from "@/features/playground/execution-client";
+import { useAgent } from "./local-agents";
 import type { EnvironmentScope } from "@/features/workspace/environment-data";
 import { CodeViewer } from "@/features/playground/workspace-code";
 import { Button, ConfirmButton, EmptyState, LoadingState, ResultDetails, StatusBadge } from "@/features/playground/workspace-controls";
 import { AutomationLibrary, type SavedItem } from "./automation-library";
 import { ExecutionExport } from "./report-export";
+import { ContractEvidence } from "./contract-entry";
 import { AssistantAction } from "./assistant-entry";
 import type { RegressionOptions } from "@/engine/regression/resultComparator";
 import { playgroundHeaders } from "@/features/playground/playground-request-client";
@@ -67,6 +69,7 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
   const id = useId();
   const [filter, setFilter] = useState("all");
   const inFlight = useRef(false);
+  const agent = useAgent();
   const execution = useRef<ReturnType<typeof beginExecution>>(null);
   useEffect(() => () => execution.current?.abort(), []);
   const [baseline, setBaseline] = useState<{ fingerprint: string; response: HttpResponse; scopeKey?: string; receipt?: string } | null>(null);
@@ -120,7 +123,7 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
     inFlight.current = true;
     clearResults();
     setBusy("compare");
-    const tracked = beginExecution(workspaceId);
+    const tracked = beginExecution(workspaceId, agent?.headers);
     execution.current = tracked;
     try {
       const request = buildRequest();
@@ -240,6 +243,7 @@ export function PlaygroundRegression({ response, revision, exampleLoaded, buildR
           <AssistantAction label="Explain differences" prompt={`Explain these regression differences. Separate observations from possible causes.${stale ? " This comparison is outdated." : ""}`}
             attachments={() => [...(saved ? [{ kind: "baseline" as const, id: saved.id, name: saved.name }] : []), { kind: "regression", value: shown.result }]} />
           <ExecutionExport workspaceId={workspaceId} projectId={projectId} id={shown.runId} kind="REGRESSION" description="Last regression comparison" /></>}</div>
+        <ContractEvidence workspaceId={workspaceId} projectId={projectId} run={shown?.runId} />
       {shown ? <div className="dp-table-wrap"><table className="dp-table dp-regression"><thead><tr><th>Path</th><th>Change</th><th>Severity</th><th>Baseline</th><th>Current</th></tr></thead><tbody>
         {visibleDifferences.map((difference,index) => <tr key={index}><td><code>{difference.path}</code></td><td>{categoryLabels[difference.category]}</td><td>{severityLabels[difference.severity]}</td>
           <td><del className="dp-diff-remove"><code>{JSON.stringify(difference.previous) ?? "Absent"}</code></del>{difference.previousType && <small>{difference.previousType}</small>}</td>

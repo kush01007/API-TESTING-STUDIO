@@ -31,7 +31,7 @@ export async function POST(request: Request): Promise<Response> {
   const stored = definition && "generation" in definition ? definition : undefined;
   const config = stored ? stored.generation : data.config;
   const manual = stored?.cases ?? (isHistoricalReplay(request) && Array.isArray(data.cases) ? data.cases as TestCase[] : []);
-  const generated = config || !manual.length ? preparePlaygroundTests(config, bindings) : { ok: true as const, value: [] as TestCase[] };
+  const generated = config || !manual.length ? preparePlaygroundTests(config, bindings, !!input.value.local) : { ok: true as const, value: [] as TestCase[] };
   if (!generated.ok) return playgroundJson({ message: playgroundRedactor([], secretValues).text(generated.message) }, generated.status);
   const all = [...generated.value, ...manual];
 
@@ -44,7 +44,7 @@ export async function POST(request: Request): Promise<Response> {
     : { reason: "This execution was not tracked." };
   // Check the selected definitions before the transport performs destination validation for each actual call.
   for (const test of tests) {
-    const checked = manual.includes(test) ? resolvePlaygroundRequest(test.request, bindings) : validatePlaygroundRequest(test.request);
+    const checked = manual.includes(test) ? resolvePlaygroundRequest(test.request, bindings, !!input.value.local) : validatePlaygroundRequest(test.request, !!input.value.local);
     if (!checked.ok) return playgroundJson({ message: playgroundRedactor([], secretValues).text(checked.message) }, checked.status);
     test.request = checked.value;
   }

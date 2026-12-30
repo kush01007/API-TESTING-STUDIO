@@ -23,6 +23,9 @@ import { editorValues, savedRequestContent, type SavedRequest } from "@/features
 import { workspaceDb } from "@/lib/db";
 import { decryptEnvironmentSecret, type EncryptedSecret } from "@/lib/security/environment-secrets";
 import { externalTransport } from "@/lib/security/outbound-transport";
+import { localExecution } from "./local-transport";
+import { authorizedDevice } from "./local-agents";
+import type { LocalScope } from "@/engine/local/protocol";
 import { reserveSharedExecution } from "@/lib/security/outbound-store";
 import { workspacePermitted } from "@/lib/security/outbound-config";
 import { scopedEnvironmentBindings } from "./environment.service";
@@ -59,7 +62,7 @@ export async function executeCiJob(job: CiJob, cancel: AbortSignal, progress: (v
     await checkCiCredential(db, credential, true);
     principal = { userId: credential.ownerId ?? job.workspaceId, sessionId: credential.id, sealingId: credential.id, workspaceOwned: credential.ownerId === null };
   }
-  const actor = { userId: principal.userId, workspaceId: job.workspaceId, executionSessionId: principal.sessionId };
+  const actor: { userId: string; workspaceId: string; executionSessionId: string; local?: LocalScope } = { userId: principal.userId, workspaceId: job.workspaceId, executionSessionId: principal.sessionId };
   const input = JSON.parse(decryptEnvironmentSecret(job.input as EncryptedSecret, job.id, principal.sealingId)) as JobInput;
   let bindings: VariableBindings | undefined;
   const privateValues: JsonValue[] = [];
@@ -77,13 +80,21 @@ export async function executeCiJob(job: CiJob, cancel: AbortSignal, progress: (v
     bindings = { ...env.bindings, values, privateValues: new Set(privateValues.filter((value): value is string => typeof value === "string")) };
   }
   cancel.throwIfAborted();
+  if (input.localDeviceId) {
+    if (principal.workspaceOwned || input.monitor) throw new CiRunError("Local execution requires a personal runner.");
+    actor.local = { userId: actor.userId, workspaceId: job.workspaceId, projectId: job.projectId, deviceId: input.localDeviceId,
+      source: job.source, kind: input.kind === "requests" ? "request" : input.kind, sessionId: job.id, executionId: job.id };
+    const device = await authorizedDevice(db, actor.local).catch(() => { throw new CiRunError("Local Agent unavailable or outside its approved scope."); });
+    actor.local.deviceName = device.name;
+    bindings = { values: new Map(), ...bindings, local: true };
+  }
   const lease = await reserveSharedExecution(actor, job.id, config);
   try {
     const signal = AbortSignal.any([cancel, lease.signal, AbortSignal.timeout(config.limits.RUN_MS)]);
     signal.throwIfAborted();
     if (!lease.permit) throw new CiRunError("A shared execution lease is required.");
     let admitted = false, certificateExpiresAt: Date | undefined;
-    const send = externalTransport(config, actor, undefined, undefined, { projectId: job.projectId, permit: lease.permit }, input.monitor && {
+    const send = actor.local ? localExecution(actor.local).transport : externalTransport(config, actor, undefined, undefined, { projectId: job.projectId, permit: lease.permit }, input.monitor && {
       dispatched: () => { admitted = true; }, certificate: (expiresAt) => { certificateExpiresAt ??= expiresAt; },
     });
     let completed = 0;
@@ -91,17 +102,17 @@ export async function executeCiJob(job: CiJob, cancel: AbortSignal, progress: (v
       try { return await send(request); }
       finally { progress(++completed); }
     };
-    const inspection = { transport, maxTimeoutMs: config.limits.REQUEST_MS };
+    const inspection = { transport, maxTimeoutMs: actor.local ? 30_000 : config.limits.REQUEST_MS };
     const scope: RunScope = { actor, projectId: job.projectId, startedAt: job.startedAt ?? job.createdAt,
       requestId: input.requestId ?? undefined,
       environment: input.environment && { ...input.environment, updatedAt: new Date(input.environment.revision) },
       ...(input.kind === "requests" ? { requestName: input.name, requestRevision: input.revision } :
         { owner: { projectId: job.projectId, kind: input.kind, id: input.definitionId, revision: input.revision, name: input.name } }),
-      ci: { id: job.id, source: job.source, metadata: job.metadata as Prisma.InputJsonValue, workspaceOwned: principal.workspaceOwned } };
+      ci: { id: job.id, source: job.source, metadata: job.metadata as Prisma.InputJsonValue, workspaceOwned: principal.workspaceOwned, contracts: input.contracts } };
     const rest = { definitionRevision: input.revision, environmentRevision: input.environment?.revision };
     if (input.kind === "requests") {
       const template = input.definition as HttpRequest;
-      const resolved = resolvePlaygroundRequest(template, bindings);
+      const resolved = resolvePlaygroundRequest(template, bindings, !!actor.local);
       if (!resolved.ok) throw invalidRequest(resolved.message, "The saved request could not resolve a runnable configuration.");
       const runnable = input.monitor ? { ...resolved.value, timeoutMs: input.monitor.timeoutMs } : resolved.value;
       const raw = await executeRequest(runnable, signal, inspection);
@@ -122,7 +133,7 @@ export async function executeCiJob(job: CiJob, cancel: AbortSignal, progress: (v
     if (input.kind === "workflows") {
       const parsed = validateWorkflow(input.definition);
       if (!parsed.ok || parsed.value.steps.length > config.limits.STEPS) throw new CiRunError("The saved workflow is incomplete or exceeds the step limit.");
-      const result = await runWorkflow(parsed.value, validatePlaygroundRequest, bindings, signal, inspection);
+      const result = await runWorkflow(parsed.value, (step) => validatePlaygroundRequest(step, !!actor.local), bindings, signal, inspection);
       const safe = publicWorkflowResult(parsed.value, result, privateValues);
       return { status: safe.status, result: { ...rest, ...safe },
         history: (tx: WorkspaceTransaction) => recordAutomationRun(scope, safe, parsed.value,
@@ -130,12 +141,12 @@ export async function executeCiJob(job: CiJob, cancel: AbortSignal, progress: (v
     }
     if (input.kind === "suites") {
       const definition = input.definition as { generation?: unknown; cases: TestCase[] };
-      const generated = definition.generation ? preparePlaygroundTests(definition.generation, bindings) : { ok: true as const, value: [] };
+      const generated = definition.generation ? preparePlaygroundTests(definition.generation, bindings, !!actor.local) : { ok: true as const, value: [] };
       if (!generated.ok) throw invalidRequest(generated.message, "The saved test generation rules could not resolve a runnable request.");
       const tests = [...generated.value, ...definition.cases].filter(({ id }) => !input.caseId || input.caseId === id);
       if (!tests.length || tests.length > config.limits.CASES) throw new CiRunError("No matching saved test cases, or the case limit was exceeded.");
       const runnable = tests.map((test) => {
-        const resolved = resolvePlaygroundRequest(test.request, bindings);
+        const resolved = resolvePlaygroundRequest(test.request, bindings, !!actor.local);
         if (!resolved.ok) throw invalidRequest(resolved.message, "A saved case request is incomplete or violates the execution policy.");
         return { ...test, request: resolved.value };
       });
@@ -158,11 +169,11 @@ export async function executeCiJob(job: CiJob, cancel: AbortSignal, progress: (v
       if (error instanceof RequestDraftError) throw new CiRunError(error.message);
       throw error;
     }
-    const resolved = resolvePlaygroundRequest(template, bindings);
+    const resolved = resolvePlaygroundRequest(template, bindings, !!actor.local);
     if (!resolved.ok) throw invalidRequest(resolved.message, "The baseline request is incomplete or violates the execution policy.");
-    const context = new Request("https://studio.invalid", { headers: input.environment ? {
+    const context = new Request("https://studio.invalid", { headers: { ...(actor.local && { 'x-studio-device': actor.local.deviceId }), ...(input.environment ? {
       [environmentHeader]: input.environment.id, [environmentRevisionHeader]: input.environment.revision,
-    } : undefined });
+    } : {}) } });
     if (executionFingerprint(context, resolved.value) !== baseline.fingerprint) {
       throw new CiRunError("The request or environment differs from the saved baseline. Restore its configuration or capture a new baseline.");
     }

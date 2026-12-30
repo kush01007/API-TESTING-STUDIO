@@ -6,6 +6,7 @@
 
 import { historyHeaders, playgroundHeaders } from "@/features/playground/playground-request-client";
 import { beginExecution } from "@/features/playground/execution-client";
+import { useAgent } from "./local-agents";
 import type { EnvironmentScope } from "@/features/workspace/environment-data";
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronRight, FlaskConical, Play, WandSparkles } from "lucide-react";
@@ -13,6 +14,9 @@ import type { HttpRequest, JsonValue, RequestAuth } from "@/engine/types/request
 import { teamRequest } from "@/features/workspace/team-client";
 import { AssertionTable } from "./assertion-table";
 import { SuiteEditor } from "./suite-editor";
+import { diagnose } from "@/engine/coverage/diagnosis";
+import { Finding } from "./diagnosis";
+import { ContractEvidence } from "./contract-entry";
 import type { SuiteResult, TestResult } from "@/engine/types/result.types";
 import type { TestCase } from "@/engine/types/test.types";
 import type { ImportedOperation } from "@/lib/imports/openApiMapping";
@@ -115,6 +119,7 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
   const [includeNegative, setIncludeNegative] = useState(true);
   const [inspector, setInspector] = useState<"request" | "response" | "assertions">("request");
   const inFlight = useRef(false);
+  const agent = useAgent();
   const execution = useRef<ReturnType<typeof beginExecution>>(null);
   useEffect(() => () => execution.current?.abort(), []);
   const generatedHeading = useRef<HTMLHeadingElement>(null);
@@ -190,7 +195,7 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
         setConfirmRun({ generate: true });
         return;
       }
-      const { tests } = await postTests<{ tests: TestPreview[] }>("generate", config, workspaceId, environment, onAccessError);
+      const { tests } = await postTests<{ tests: TestPreview[] }>("generate", config, workspaceId, environment, onAccessError, agent?.local ? beginExecution(workspaceId, agent.headers) : undefined);
       const generated = { key, config, tests };
       setGeneration(generated);
       setRulesOpen(false);
@@ -229,7 +234,7 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
     setPending({ action: "run", testId });
     setError(null);
     setRunNotice("");
-    const executionTracker = beginExecution(workspaceId);
+    const executionTracker = beginExecution(workspaceId, agent?.headers);
     const tracked = { ...executionTracker, headers: { ...executionTracker.headers, ...historyHeaders(projectId, requestId) } };
     execution.current = tracked;
     try {
@@ -266,7 +271,7 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
     inFlight.current = true;
     setPending({ action: "assert" });
     setResponseRun(null);
-    const tracked = beginExecution(workspaceId);
+    const tracked = beginExecution(workspaceId, agent?.headers);
     execution.current = tracked;
     try {
       const { result, runId, historyError } = await postTests<{ result: TestResult; runId?: string; historyError?: string }>("assert", {
@@ -319,7 +324,7 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
       const existing = editDefinition === "suite" && saved;
       const item = await teamRequest<SavedItem<SuiteDefinition>>("automation/suites", "POST", {
         projectId, name, ...(existing && { id: existing.id, revision: existing.revision }),
-        definition: { ...definition, requestId: existing ? existing.definition.requestId : requestId, environmentId: environment?.environmentId },
+        definition: { ...definition, local: agent?.local, requestId: existing ? existing.definition.requestId : requestId, environmentId: environment?.environmentId },
       }, undefined, workspaceId);
       openSuite(item);
       setMode("rules");
@@ -353,6 +358,7 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
         </p>
         {responseRun.result.status === "ERROR" && <p className="wrap-anywhere text-negative">{responseRun.result.error.messages.join(" ")}</p>}
         <ExecutionExport workspaceId={workspaceId} projectId={projectId} id={responseRun.runId} kind="ASSERTION" description="Last response assertion execution" />
+        <ContractEvidence workspaceId={workspaceId} projectId={projectId} run={responseRun.runId} />
         {responseRun.result.assertionResults.some((row) => !row.passed) && <AssertionResults results={responseRun.result.assertionResults.filter((row) => !row.passed)} />}
         {responseRun.result.response && <ResultDetails label="Captured response"><CodeViewer json={responseRun.result.response.bodyFormat === "json"} text={responseRun.result.response.bodyFormat === "json" ? JSON.stringify(responseRun.result.response.body, null, 2) : formatBody(responseRun.result.response.body)} className="max-h-56" /><CodeViewer text={responseRun.result.response.headers.map(([name, value]) => `${name}: ${value}`).join("\n") || "No headers"} className="max-h-56" /></ResultDetails>}
       </div>}
@@ -375,7 +381,7 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
     <div hidden={mode !== "rules"} className="dp-ai-rules">
     {workspaceId && projectId && <AutomationLibrary label="test suite" endpoint="automation/suites" workspaceId={workspaceId} projectId={projectId}
       readOnly={readOnly} blocked={pending !== null} selected={saved} saveReason={!configuredGeneration && !manual.length ? "Generate tests or configure manual cases before saving." : undefined}
-      definition={() => ({ requestId: saved?.definition.requestId ?? requestId, generation: configuredGeneration, cases: manual, environmentId: environment?.environmentId })}
+      definition={() => ({ local: agent?.local, requestId: saved?.definition.requestId ?? requestId, generation: configuredGeneration, cases: manual, environmentId: environment?.environmentId })}
       onOpen={openSuite} onSaved={(item, mode) => { if (mode === "save") openSuite(item); else setSaved(item); }}
       onClear={() => { setSaved(null); setManual([]); setUsingSaved(false); setGeneration(null); setCaseResults([]); setCaseReports({}); setLastRun(null); setRulesOpen(true); }} />}
     <div className="dp-pane-toolbar dp-test-actions">
@@ -465,9 +471,14 @@ export function PlaygroundTests({ buildRequest, bodyMode = "json", bodyText, req
         <div className="dp-pane-body" role="tabpanel" id={`${id}-panel-${inspector}`} aria-labelledby={`${id}-tab-${inspector}`}>
           <div>{inspected ? (() => {const test = inspected; const result = resultById.get(test.id);return <>
             <div className="dp-pane-toolbar"><h3>{test.name}</h3>{result && <><ExecutionBadge status={result.status} />
-              {(result.status === "FAIL" || result.status === "ERROR") && <AssistantAction label="Analyze this case"
+              {(result.status === "FAIL" || result.status === "ERROR") && <AssistantAction label="Analyze with AI"
                 prompt="Explain the failed assertions in this test case and suggest a correction." attachments={() => [{ kind: "failure", value: result }]} />}
               <ExecutionExport workspaceId={workspaceId} projectId={projectId} id={caseReports[test.id]?.id} casePosition={caseReports[test.id]?.position} kind="CASE" description={test.name} /></>}</div>
+            <ContractEvidence workspaceId={workspaceId} projectId={projectId} run={caseReports[test.id]?.id} position={(caseReports[test.id]?.position ?? 1) - 1} />
+            {(result?.status === "FAIL" || result?.status === "ERROR") && <Finding finding={diagnose({
+              kind: "CASE", http: result.response?.statusCode ?? null, assertions: result.assertionResults,
+              execution: result.response ?? undefined, error: result.status === "ERROR" ? result.error : undefined,
+            })} />}
             {!currentTests && <p className="dp-help-line text-warning">Previous generation and execution evidence. Generate fresh cases before running again.</p>}
             <dl className="dp-metadata">
               <div><dt>Case type</dt><dd>{caseType(test)}</dd></div>

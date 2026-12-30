@@ -27,7 +27,7 @@ export async function POST(request: Request): Promise<Response> {
     if (!config.ok) return playgroundJson({ message: config.message }, config.status);
     const limit = externalConfiguration()?.limits.STEPS ?? 10;
     if (config.value.steps.length > limit) return playgroundJson({ message: `Use at most ${limit} steps on this server.` }, 400);
-    const result = await runWorkflow(config.value, validatePlaygroundRequest, input.value.bindings, signal, hostedExecution(input.value, scope?.projectId, permit));
+    const result = await runWorkflow(config.value, (step) => validatePlaygroundRequest(step, !!input.value.local), input.value.bindings, signal, hostedExecution(input.value, scope?.projectId, permit));
     const safe = publicWorkflowResult(config.value, result, input.value.secretValues);
     if (scope) {
       try { return playgroundJson({ ...safe, runId: await recordAutomationRun(scope, safe, config.value, historicalWorkflow(definition, input.value.secretValues)) }); }

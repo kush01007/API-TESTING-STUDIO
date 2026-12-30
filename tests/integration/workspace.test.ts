@@ -106,6 +106,15 @@ test("rejects missing CSRF marker before resolving the user", async () => {
   expect(db.project.create).not.toHaveBeenCalled();
 });
 
+test("rejects a workbench left open under an earlier account before reading or writing workspace data", async () => {
+  for (const method of ["GET", "POST"]) {
+    const request = req(method, method === "POST" ? { name: "Fixture" } : undefined);
+    request.headers.set("x-studio-account", projectId);
+    expect((await projects[method as "GET" | "POST"](request)).status).toBe(401);
+  }
+  expect(db.$transaction).not.toHaveBeenCalled();
+});
+
 test("rejects ownerless and another account's projects and all nested operations", async () => {
   const foreign = { ...projectScope, workspaceId: "other-workspace" };
   const forbidden = ({ where }: { where: { workspaceId: string } }) => {
@@ -326,14 +335,13 @@ test("enforces credential and size restrictions on draft saves sent directly to 
 
 test("returns flat project-scoped data as a recursive folder summary", async () => {
   const childId = "9d58b41f-ae92-4eed-9521-cace5eee4a13";
-  db.workspaceActivity.findMany.mockResolvedValue([{ resourceId: childId, createdAt: updatedAt }]);
-  db.project.findMany.mockResolvedValue([{
-    id: projectId, name: "Fixture", description: "", requests: [{ id: requestId, name: "Root request", method: "GET" }],
-    collections: [
-      { id: collectionId, name: "Parent", parentCollectionId: null, requests: [] },
-      { id: childId, name: "Child", parentCollectionId: collectionId, requests: [{ id: requestId, name: "Nested request", method: null }] },
-    ],
-  }]);
+  db.project.findMany.mockResolvedValue([{ id: projectId, name: "Fixture", description: "" }]);
+  db.$queryRaw.mockResolvedValue([
+    { id: collectionId, projectId, name: "Parent", parent: null, folder: true },
+    { id: childId, projectId, name: "Child", parent: collectionId, folder: true, imported: updatedAt },
+    { id: requestId, projectId, name: "Root request", parent: null, method: "GET", folder: false },
+    { id: "nested-request", projectId, name: "Nested request", parent: childId, method: null, folder: false },
+  ]);
   const response = await projects.GET(req("GET"));
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ projects: [{

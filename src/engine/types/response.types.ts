@@ -27,7 +27,7 @@ export type ResponseCapture = {
 };
 
 export type RedirectHop = { status: number; from: string; to: string | null; followed: boolean; reason?: string };
-export type TransportFailure = "invalid-url" | "blocked-destination" | "unavailable" | "dns-failure" |
+export type TransportFailure = "cancelled" | "timeout" | "invalid-url" | "blocked-destination" | "unavailable" | "dns-failure" |
   "connection-failure" | "tls-failure" | "request-limit" | "response-limit" | "rate-limit";
 
 export interface HttpResponse {

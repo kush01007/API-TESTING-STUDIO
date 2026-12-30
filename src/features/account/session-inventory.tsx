@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button, ConfirmButton, LoadingState, Notice, StatusBadge } from "@/features/playground/workspace-controls";
-import { accountError, sendAccountRequest } from "./account-client";
+import { accountError, sendAccountRequest, studioClientHeaders } from "./account-client";
 
 type Session = { id: string; createdAt: string; expiresAt: string; userAgent?: string; current: boolean };
 const time = (value: string) => new Date(value).toLocaleString();
@@ -17,11 +17,11 @@ export function SessionInventory() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/auth/sessions", { signal: controller.signal }).then(async (response) => {
+    fetch("/api/auth/sessions", { signal: controller.signal, headers: studioClientHeaders() }).then(async (response) => {
       if (!response.ok) throw new Error(await accountError(response));
       const data = await response.json() as { sessions: Session[] };
       if (!controller.signal.aborted) { setSessions(data.sessions); setError(""); }
-    }).catch((error) => { if (!controller.signal.aborted) setError(error.message); });
+    }).catch((error) => { if (!controller.signal.aborted) { setSessions(undefined); setError(error.message); } });
     return () => controller.abort();
   }, [reload]);
 
@@ -43,7 +43,7 @@ export function SessionInventory() {
   return <div className="space-y-2">
     <div className="dp-pane-toolbar"><h3>Active sessions</h3><Button disabled={Boolean(busy)} onClick={() => setReload((value) => value + 1)}>Refresh sessions</Button></div>
     {!sessions && !error && <LoadingState>Loading sessions…</LoadingState>}
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error" action={<Button onClick={() => setReload((value) => value + 1)}>Retry</Button>}>{error}</Notice>}
     {notice && <Notice tone="success">{notice}</Notice>}
     {sessions && <section className="rounded border border-line" aria-label="Active sessions">
       <ul className="divide-y divide-line">

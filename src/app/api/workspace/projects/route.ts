@@ -5,7 +5,10 @@ import { workspaceResourceResponse } from "@/features/workspace/workspace-route"
 import { createProject, deleteProject, listProjects, updateProject } from "@/services/project.service";
 
 export async function GET(request: Request) {
-  return workspaceResourceResponse(request, async (tx, access) => ({ projects: await listProjects(tx, access.id) }));
+  return workspaceResourceResponse(request, async (tx, access) => ({
+    projects: await listProjects(tx, access.id),
+    ...(request.headers.has("x-studio-account") && { role: access.role }),
+  }));
 }
 
 export async function POST(request: Request) {

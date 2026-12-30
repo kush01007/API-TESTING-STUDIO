@@ -9,7 +9,7 @@ import { calendarBoundary, calendarRange } from "../../src/features/workspace/hi
 import { analyticsHistoryFilters, historyFilterQuery } from "../../src/features/workspace/history-navigation";
 import { historyStatus } from "../../src/services/execution-history";
 import { historyWhere } from "../../src/services/history-query";
-import { analyticsScope } from "../../src/services/execution-analytics";
+import { analyticsScope, executionAnalytics } from "../../src/services/execution-analytics";
 import { historicalRequest } from "../../src/services/history-replay";
 
 const workspaceId = "00000000-0000-4000-8000-000000000001";
@@ -52,6 +52,15 @@ test("local date boundaries retain the extra hour when daylight saving time ends
   expect(calendarRange(7, new Date("2026-11-01T04:30:00.000Z"))).toEqual({ start: "2026-10-26", end: "2026-11-01" });
   expect(() => calendarBoundary("2026-02-30")).toThrow();
   expect(() => historyTime("2026-02-30T00:00:00.000Z")).toThrow();
+});
+
+test("analytics uses the scoped aggregate to distinguish an empty project from denied access", async () => {
+  const scope = analyticsScope(new URLSearchParams({ project: projectId, from: "2026-01-01T00:00:00.000Z", to: "2026-01-02T00:00:00.000Z" }));
+  const $queryRaw = vi.fn().mockResolvedValueOnce([{ metrics: { total: 0 } }]).mockResolvedValueOnce([]);
+  const tx = { $queryRaw } as unknown as Parameters<typeof executionAnalytics>[0];
+  await expect(executionAnalytics(tx, projectId, scope)).resolves.toEqual({ total: 0 });
+  await expect(executionAnalytics(tx, projectId, scope)).rejects.toMatchObject({ status: 404 });
+  expect($queryRaw).toHaveBeenCalledTimes(2);
 });
 
 test("analytics accepts a project-bound interval and checks its time zone and length", () => {

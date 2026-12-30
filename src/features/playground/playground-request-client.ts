@@ -2,7 +2,7 @@
  * Purpose: Sends scoped request configurations from the editor to the execution service.
  */
 
-import { studioJsonHeaders } from "@/features/account/account-client";
+import { studioClientHeaders } from "@/features/account/account-client";
 import type { HttpRequest } from "@/engine/types/request.types";
 import type { RequestExecutionResult } from "@/engine/types/response.types";
 import { workspaceHeader } from "@/features/workspace/team-data";
@@ -10,7 +10,7 @@ import { environmentHeader, environmentRevisionHeader, projectHeader, type Envir
 import { historyProjectHeader, historyRequestHeader } from "@/features/workspace/history-data";
 
 export function playgroundHeaders(workspaceId?: string, environment?: EnvironmentScope) {
-  return { ...studioJsonHeaders, ...(workspaceId && { [workspaceHeader]: workspaceId }), ...(environment && {
+  return { ...studioClientHeaders(), ...(workspaceId && { [workspaceHeader]: workspaceId }), ...(environment && {
     [projectHeader]: environment.projectId, [environmentHeader]: environment.environmentId,
     ...(environment.revision && { [environmentRevisionHeader]: environment.revision }),
   }) };

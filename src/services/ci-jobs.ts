@@ -10,6 +10,7 @@ import { encryptEnvironmentSecret, environmentSecretStorageAvailable } from "@/l
 import { externalConfiguration, workspacePermitted } from "@/lib/security/outbound-config";
 import { getAutomation, storedJson } from "./automation.service";
 import { checkCiCredential, type CiIdentity } from "./ci-credentials";
+import { authorizedDevice } from "./local-agents";
 import { workspaceNotFound, type WorkspaceTransaction } from "./workspace-access";
 import type { MonitorExecution } from "./monitor-target";
 
@@ -19,6 +20,8 @@ export type JobInput = {
   kind: CiKind | "requests"; definitionId: string; name: string; revision: string; caseId?: string; requestId?: string | null;
   definition: unknown; environment?: { id: string; name: string; revision: string };
   monitor?: MonitorExecution;
+  contracts?: boolean;
+  localDeviceId?: string;
   overrides: Record<string, string | number | boolean>;
 };
 const metadataFields = ["repository", "branch", "commit", "runId", "attempt"] as const;
@@ -84,10 +87,12 @@ export async function submitCi(token: CiIdentity, key: string, value: unknown) {
     return typeof raw === "string" && /^[\w./:@-]{1,200}$/.test(raw) ? [[field, raw]] : [];
   }));
   const source = body.source === "GITHUB" ? "GITHUB" : "CLI";
+  const localDeviceId = body.localDeviceId === undefined ? undefined : idOf(body.localDeviceId);
+  if (localDeviceId && !token.ownerId) throw jsonResponse({ message: "Use a personal project credential for a Local Agent." }, 403);
   const config = ciRuntime();
   if (!config || !workspacePermitted(config, token.workspaceId)) throw jsonResponse({ message: "Hosted execution is unavailable in this workspace." }, 503);
   const inputDigest = createHmac("sha256", process.env.STUDIO_ENVIRONMENT_KEY!).update(JSON.stringify(
-    [definitionId, kind, caseId, environmentId, body.revision, Object.entries(overrides).sort(), source, metadata])).digest("hex");
+    [definitionId, kind, caseId, environmentId, body.revision, Object.entries(overrides).sort(), source, metadata, ...(localDeviceId ? [localDeviceId] : []), ...(body.contracts === true ? [true] : [])])).digest("hex");
   const credentialId = token.id;
   const idempotencyKey = idOf(key);
   return workspaceDb().$transaction(async (tx) => {
@@ -101,6 +106,7 @@ export async function submitCi(token: CiIdentity, key: string, value: unknown) {
       void previousDigest;
       return job;
     }
+    if (localDeviceId) await authorizedDevice(tx, { ...scope(token), userId: token.ownerId!, deviceId: localDeviceId, kind, source }, false);
     const live = await tx.ciWorker.findFirst({ where: { readyUntil: { gt: new Date() }, OR: [{ workspaceId: null }, { workspaceId: token.workspaceId }] }, select: { id: true } });
     if (!live) throw jsonResponse({ message: "No execution worker is ready. Try again when a worker is online." }, 503);
     const queued = { state: "QUEUED", expiresAt: { gt: new Date() } };
@@ -128,7 +134,8 @@ export async function submitCi(token: CiIdentity, key: string, value: unknown) {
     }
     if (body.revision !== undefined && payload.revision !== body.revision) throw jsonResponse({ message: "The saved definition changed. Refresh the catalog." }, 409);
     const id = randomUUID();
-    const input: JobInput = { ...payload, ...(env && { environment: { id: env.id, name: env.name, revision: version(env) } }), overrides };
+    const input: JobInput = { ...payload, localDeviceId, ...(env && { environment: { id: env.id, name: env.name, revision: version(env) } }), overrides,
+      ...(body.contracts === true && { contracts: true }) };
     const serialized = JSON.stringify(input);
     if (Buffer.byteLength(serialized) > 1024 * 1024) throw jsonResponse({ message: "The saved definition exceeds the job input limit." }, 413);
     const sealed = encryptEnvironmentSecret(serialized, id, credentialId);
@@ -158,11 +165,16 @@ export async function cancelCiJob(token: CiIdentity, id: string) {
 export async function claimCiJob(workspaceId?: string) {
   const token = randomUUID();
   const [job] = await workspaceDb().$queryRaw<CiJob[]>`
-    WITH selection AS (
-      SELECT j.id FROM "CiJob" j WHERE j.state = 'QUEUED' AND j."expiresAt" > now()
+    WITH recent AS (
+      SELECT "workspaceId", max("startedAt") AS last_start FROM "CiJob"
+      WHERE "startedAt" > now() - interval '10 minutes'
+        AND (${workspaceId ?? null}::uuid IS NULL OR "workspaceId" = ${workspaceId ?? null}::uuid)
+      GROUP BY "workspaceId"
+    ), selection AS (
+      SELECT j.id FROM "CiJob" j LEFT JOIN recent r ON r."workspaceId"=j."workspaceId" WHERE j.state = 'QUEUED' AND j."expiresAt" > now()
         AND (j."leaseUntil" IS NULL OR j."leaseUntil" <= now())
         AND (${workspaceId ?? null}::uuid IS NULL OR j."workspaceId" = ${workspaceId ?? null}::uuid)
-      ORDER BY (SELECT max(p."startedAt") FROM "CiJob" p WHERE p."workspaceId" = j."workspaceId" AND p."startedAt" > now() - interval '10 minutes')
+      ORDER BY r.last_start
         NULLS FIRST, j."createdAt", j.id
       LIMIT 1 FOR UPDATE OF j SKIP LOCKED
     )

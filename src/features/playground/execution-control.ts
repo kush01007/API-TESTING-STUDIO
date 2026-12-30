@@ -6,6 +6,9 @@ import { externalConfiguration, workspacePermitted } from "@/lib/security/outbou
 import { chargeExternalAddress, chargeExternalHop, reserveExternalRun, type ExecutionActor } from "@/lib/security/outbound-quota";
 import { cancelSharedExecution, reserveSharedExecution, type ExecutionPermit } from "@/lib/security/outbound-store";
 import { TransportError } from "@/engine/executor/requestExecutor";
+import { admitLocal, cancelLocal } from "@/services/local-transport";
+import { observe } from "@/lib/operations";
+import type { LocalScope } from "@/engine/local/protocol";
 
 const key = Symbol.for("studio.active-executions");
 type Entry = { controller: AbortController; active: boolean; expiry: number };
@@ -13,10 +16,24 @@ const registry = globalThis as typeof globalThis & { [key]?: Map<string, Entry> 
 const runs = registry[key] ??= new Map();
 const validId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-type Actor = ExecutionActor & { executionSessionId?: string };
+type Actor = ExecutionActor & { local?: LocalScope; executionSessionId?: string };
 
 export async function withExecution<T>(request: Request, actor: Actor, run: (signal: AbortSignal, permit?: ExecutionPermit) => Promise<T>) {
+  const start = performance.now();
+  let failed = true;
+  try {
+    const response = await executeScoped(request, actor, run);
+    failed = response instanceof Response && !response.ok;
+    return response;
+  } finally { observe("execution", performance.now() - start, failed); }
+}
+
+async function executeScoped<T>(request: Request, actor: Actor, run: (signal: AbortSignal, permit?: ExecutionPermit) => Promise<T>) {
   const id = request.headers.get("x-studio-execution");
+  if (actor.local) {
+    await admitLocal(actor.local);
+    return run(AbortSignal.any([request.signal, AbortSignal.timeout(120_000)]));
+  }
   const config = externalConfiguration();
   const workspaceId = actor.workspaceId;
   const external = config && workspaceId && workspacePermitted(config, workspaceId);
@@ -69,6 +86,11 @@ export async function withExecution<T>(request: Request, actor: Actor, run: (sig
 
 export async function cancelExecutionFor(actor: Actor, id: unknown) {
   if (typeof id !== "string" || !validId.test(id)) return false;
+  if (actor.local) {
+    if (id !== actor.local.executionId) return false;
+    await cancelLocal(actor.local);
+    return true;
+  }
   const config = externalConfiguration();
   const workspaceId = actor.workspaceId;
   if (config?.control === "postgres" && workspaceId && workspacePermitted(config, workspaceId)) {

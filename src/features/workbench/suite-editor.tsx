@@ -1,6 +1,6 @@
 /** Purpose: Provides a visual test suite editor with optional JSON editing and explicit saves. */
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Copy, Plus, Trash2 } from "lucide-react";
 import type { HttpRequest, JsonValue } from "@/engine/types/request.types";
 import type { TestCase } from "@/engine/types/test.types";
@@ -33,7 +33,8 @@ function toCase(item: CaseDraft, index: number): TestCase {
     assertions: buildResponseAssertions(item.assertions) };
 }
 
-export function SuiteEditor({ initial, name, buildRequest, save, close }: {
+export function SuiteEditor({ initial, name, buildRequest, save, close, destination }: {
+  destination?: ReactNode;
   initial: Definition; name: string; buildRequest: () => HttpRequest; save: (name: string, definition: Definition) => Promise<void>; close: () => void;
 }) {
   const [title, setTitle] = useState(name);
@@ -77,7 +78,7 @@ export function SuiteEditor({ initial, name, buildRequest, save, close }: {
     try {
       const value = definition();
       setPending(true);
-      await save(nameOf(title), value);
+      await save(nameOf(destination && name || title), value);
       close();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the suite."); }
     finally { setPending(false); }
@@ -100,7 +101,8 @@ export function SuiteEditor({ initial, name, buildRequest, save, close }: {
   }
   return <Dialog title={name ? "Edit test suite" : "New test suite"} className="dp-suite-editor" close={() => { if (!pending) close(); }} locked={pending} restoreFocus>
     <fieldset disabled={pending} className="grid min-w-0 gap-3">
-      <label className="dp-field">Suite name<input className="studio-control" value={title} maxLength={100} onChange={(event) => setTitle(event.target.value)} /></label>
+      {destination}
+      <label className="dp-field">Suite name<input className="studio-control" value={destination && name || title} readOnly={!!destination && !!name} maxLength={100} onChange={(event) => setTitle(event.target.value)} /></label>
       {generation && <p className="text-secondary">Generated cases use {generation.fields.length} field rules and expected status {generation.successStatus}. Edit these rules in Testing.</p>}
       {advanced !== undefined ? <RequestJsonEditor className="min-h-64 overflow-auto" label="Suite definition JSON" value={advanced} onChange={setAdvanced} /> :
         <div className="dp-suite-grid">
@@ -134,7 +136,7 @@ export function SuiteEditor({ initial, name, buildRequest, save, close }: {
       <div className="dp-dialog-actions">
         <Button onClick={toggleAdvanced}>{advanced === undefined ? "Advanced JSON" : "Apply JSON"}</Button>
         <Button onClick={close}>Cancel</Button>
-        <Button variant="primary" disabled={advanced !== undefined || !title.trim()} onClick={submit}>{pending ? "Saving…" : "Save test suite"}</Button>
+        <Button variant="primary" disabled={advanced !== undefined || !(destination && name || title).trim()} onClick={submit}>{pending ? "Saving…" : destination && name ? "Append cases" : "Save test suite"}</Button>
       </div>
     </fieldset>
   </Dialog>;

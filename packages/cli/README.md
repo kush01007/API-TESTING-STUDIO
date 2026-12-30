@@ -1,6 +1,10 @@
 # API Testing Studio CLI
 
-Requires Node.js 22 or later. Install a verified release tarball with `npm install --global ./api-testing-studio-cli-0.1.0.tgz`.
+Use `studio list contracts`, `studio compare --id CONTRACT_UUID --from 1 --to 2 --fail-breaking`, or `studio contracts --fail-breaking`. Add `--contracts` to a hosted run to check approved contracts and fail on confirmed violations. See [API contract testing](../../docs/API_CONTRACTS.md).
+
+Requires Node.js 22 or later. Install a verified release tarball with `npm install --global ./api-testing-studio-cli-0.2.0.tgz`.
+
+Use `studio agent pair` and `studio agent start --allow http://127.0.0.1:3001` for interactive use. Headless execution requires an explicitly scoped agent and `studio run ... --device UUID`. See [Local Agent setup](../../docs/LOCAL_AGENT.md).
 
 ```sh
 studio --help

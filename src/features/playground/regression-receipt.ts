@@ -22,7 +22,7 @@ export function executionFingerprint(request: Request, resolved: HttpRequest) {
   const { url, method, body, headers, auth, timeoutMs, payload, cookies, maxRedirects } = resolved;
   return createHmac("sha256", process.env.STUDIO_ENVIRONMENT_KEY || process.env.DATABASE_URL || secret)
     .update(JSON.stringify([url, method, body, headers, auth, timeoutMs, request.headers.get(environmentHeader), request.headers.get(environmentRevisionHeader),
-      ...(payload || cookies?.length ? [payload, cookies] : []), ...(maxRedirects ? [{ maxRedirects }] : [])])).digest("hex");
+      ...(request.headers.has("x-studio-device") ? [request.headers.get("x-studio-device")] : []), ...(payload || cookies?.length ? [payload, cookies] : []), ...(maxRedirects ? [{ maxRedirects }] : [])])).digest("hex");
 }
 
 export function signSnapshot(user: string, workspace: string, fingerprint: string, snapshot: HttpResponse) {

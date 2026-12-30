@@ -10,7 +10,7 @@ export async function POST(request: Request) {
   if (!input.ok) return playgroundJson({ message: input.message }, input.status);
   const { data, bindings, secretValues } = input.value;
   const variables = variableStates(data, bindings);
-  const config = resolvePlaygroundRequest(data, bindings);
+  const config = resolvePlaygroundRequest(data, bindings, !!input.value.local);
   if (!config.ok) return playgroundJson({ message: playgroundRedactor([], secretValues).text(config.message), variables }, config.status);
   try {
     const { outgoing, requestBytes } = await prepareHttpRequest(config.value);

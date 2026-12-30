@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     if (baseline) requireRevision(body.revision, baseline.updatedAt);
     const scope = await executionHistoryScope(request, input.value, replay ? undefined : { kind: "baselines", projectId,
       id: baseline?.id, revision: baseline?.updatedAt.toISOString(), requestId: baseline?.requestId, name: baseline?.name });
-    const config = resolvePlaygroundRequest(body.request, bindings);
+    const config = resolvePlaygroundRequest(body.request, bindings, !!input.value.local);
     if (!config.ok) return playgroundJson({ message: playgroundRedactor([], secretValues).text(config.message) }, config.status);
     const snapshot = (baseline?.snapshot ?? body.snapshot) as unknown as HttpResponse;
     const expected = baseline?.fingerprint ?? (snapshot?.kind === "response" ? verifiedSnapshot(userId, workspaceId, body.receipt, snapshot) : undefined);

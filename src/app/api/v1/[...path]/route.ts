@@ -7,6 +7,7 @@ import { idOf, WorkspaceInputError } from "@/features/workspace/workspace-data";
 import { jsonResponse, readJson } from "@/lib/http";
 import { getAutomation } from "@/services/automation.service";
 import { workspaceDb } from "@/lib/db";
+import { contractCatalog, contractComparison, contractGates } from "@/services/contracts";
 
 async function handle(request: Request, { params }: { params: Promise<{ path: string[] }> }) {
   try {
@@ -22,6 +23,22 @@ async function handle(request: Request, { params }: { params: Promise<{ path: st
         projectId: token.projectId, expiresAt: token.expiresAt, type: token.ownerId ? "personal" : "workspace" });
     }
     if (method === "GET" && path.length === 1 && path[0] === "catalog") return jsonResponse(await discoverCi(token));
+    if (method === "GET" && path[0] === "contracts") {
+      const db = workspaceDb();
+      if (path.length === 1) return jsonResponse(await contractCatalog(db, token.workspaceId, token.projectId));
+      if (path.length === 2 && path[1] === "gates") return jsonResponse(await contractGates(db, token.workspaceId, token.projectId, true));
+      if (path.length === 3 && path[2] === "compare") {
+        const query = new URL(request.url).searchParams;
+        const number = (key: string) => {
+          const value = query.get(key);
+          if (!value) return undefined;
+          if (!/^[1-9]\d?$/.test(value)) throw new WorkspaceInputError("Choose a saved version number.");
+          return Number(value);
+        };
+        const result = await contractComparison(db, token.workspaceId, token.projectId, idOf(path[1]), number("from"), number("to"));
+        return jsonResponse({ ...result, changes: result.changes.map(({ operation, severity, path, reason, rule }) => ({ operation, severity, path, reason, rule })) });
+      }
+    }
     if (method === "GET" && path.length === 3 && path[0] === "catalog" && path[1] === "cases") {
       const { definition } = await getAutomation(workspaceDb(), token.workspaceId, token.projectId, "suites", idOf(path[2]), false);
       return jsonResponse("cases" in definition ? [...(definition.generated ?? []), ...(definition.cases ?? [])].map(({ id, name }) => ({ id, name })) : []);

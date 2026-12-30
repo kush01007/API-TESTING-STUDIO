@@ -12,7 +12,7 @@ PostgreSQL owns the catalog, saved configurations and active environment. The UR
 
 The Workbench uses a single batch lookup for up to 50 saved tabs. Switching scope cancels outdated reads. Transient failures preserve retryable references. Project and Explorer changes show pending rows or a projected tree. Copy placeholders are disabled until the server returns the actual IDs and names. Failed mutations remove the preview or restore the original rows. Revision checks protect saved request edits. See [editor lifecycle](REQUEST_EDITOR_LIFECYCLE.md).
 
-Only an untitled blank template's allowlisted method and bounded timeout can be restored from session storage. Edited text, URLs, headers, bodies, credentials, environment values and execution evidence remain in memory. Save a working draft before reloading. Successful account transitions clear Workbench session entries. Persistent preferences and saved IDs are keyed by account, and resource IDs never grant access.
+The Workbench restores scoped navigation and eligible drafts. Up to ten simple requests per recovery scope can retain a validated method, timeout and a narrow allowlist of example or loopback URLs. Free text, headers, bodies, credentials, environment values and execution evidence stay out of the recovery cache. Save a working draft before reloading when it contains other fields. Account transitions clear recovery data and tab references. Execution target preferences remain scoped to prevent a silent switch to Cloud. See [Recovery and security](SECURITY_REVIEW.md).
 
 ## Shared controls
 

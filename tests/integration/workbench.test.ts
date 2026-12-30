@@ -7,6 +7,9 @@ import { loadWorkspaceRequest, renameWorkspaceRequest, writeWorkspaceRequest } f
 import { changeDraft, draftKey, isDirty, receiveReply, renamePersistedTab, reorderRequestTabs, replyIsStale, requestEvidenceKey, savedTabReferences, saveSnapshot, tabFromSaved, restoreSafeDrafts, safeDraftReferences, type RequestTab } from "@/features/workbench/request-tabs";
 import { autoSaveDue, defaultAutoSave, validAutoSave } from "@/features/workbench/auto-save";
 import { saveLocatedRequest } from "@/features/workbench/request-location";
+import { canRetainWorkspaceData, WorkspaceRequestError } from "@/features/workspace/team-client";
+import { recoverySnapshot, recoverDrafts } from "@/features/workbench/draft-recovery";
+import { canAutoSave } from "@/features/workbench/auto-save";
 
 import { isWorkbenchReturn, withWorkbenchReturn } from "@/features/account/workbench-return";
 
@@ -20,6 +23,36 @@ const execution = { kind: "network-error", durationMs: 1, message: "Sandbox unav
 afterEach(() => vi.unstubAllGlobals());
 
 describe("workbench draft and response integration", () => {
+  it("persists only bounded recovery projections and rejects sensitive or malformed editor data", () => {
+    const id = crypto.randomUUID();
+    const plain = { ...tab, id, name: "Untitled request", draft: { ...newRequestDraft(), url: "http://localhost:3000/api/users" } };
+    const snapshot = recoverySnapshot([plain], id);
+    expect(snapshot.items).toEqual([{ id, method: "GET", url: plain.draft.url, timeout: "10000" }]);
+    for (const patch of [
+      { url: "https://example.com/users?token=fixture" }, { url: "https://example.com/users/fixture" },
+      { url: "http://user:fixture@localhost:3000/" }, { url: "https://example.com/#fixture" },
+      { bodyText: "fixture" }, { headers: [{ id: 1, key: "Cookie", value: "fixture" }] },
+      { auth: { ...plain.draft.auth, value: "fixture" } },
+    ]) expect(recoverySnapshot([changeDraft(plain, patch)]).items).toHaveLength(0);
+    const restored = recoverDrafts({ items: [{ ...snapshot.items[0], headers: [{ value: "fixture" }] }] }, "other", []);
+    expect(restored.tabs[0].draft.headers).toEqual([]);
+    expect(restored.tabs[0].projectId).toBe("other");
+    expect(recoverDrafts({ items: [{ ...snapshot.items[0], method: "unsafe" }] }, "other", []).tabs).toHaveLength(0);
+    expect(recoverDrafts({ items: Array(11).fill(snapshot.items[0]) }, "other", []).tabs).toHaveLength(0);
+  });
+
+  it("keeps the server version on a revision conflict and pauses Auto Save for recovered changes", () => {
+    const original = tabFromSaved("project", { ...saved, id: crypto.randomUUID(), revision: "2026-01-01T00:00:00.000Z" });
+    const edited = changeDraft(original, { timeout: "5000" });
+    const snapshot = recoverySnapshot([edited]);
+    expect(snapshot.items[0].url).toBeUndefined();
+    const recovered = recoverDrafts(snapshot, "project", [original]).tabs[0];
+    expect(recovered.draft.timeout).toBe("5000");
+    expect(canAutoSave(recovered)).toBe(false);
+    expect(canAutoSave(changeDraft(recovered, { timeout: "6000" }))).toBe(true);
+    const latest = { ...original, saved: { ...original.saved!, revision: "2026-01-02T00:00:00.000Z" } };
+    expect(recoverDrafts(snapshot, "project", [latest])).toMatchObject({ tabs: [latest], conflict: true });
+  });
   it("retains only safe blank request settings and ignores untrusted storage fields", () => {
     const blank = { ...tab, name: "Untitled request", draft: { ...newRequestDraft(), method: "POST" as const, timeout: "2000" } };
     const safe = safeDraftReferences([blank, tab, changeDraft(blank, { bodyText: "private" }), changeDraft(blank, { url })]);
@@ -98,10 +131,21 @@ describe("workbench draft and response integration", () => {
     expect(renamePersistedTab(edited, "Other", { previousRevision: "stale", revision: "ignored" })).toBe(edited);
   });
 
+  it("retains scoped dashboard data only on transient failures", () => {
+    for (const status of [400, 401, 403, 404, 409]) {
+      expect(canRetainWorkspaceData(new WorkspaceRequestError("Rejected", status))).toBe(false);
+    }
+    for (const status of [429, 500, 503]) {
+      expect(canRetainWorkspaceData(new WorkspaceRequestError("Temporary", status))).toBe(true);
+    }
+    expect(canRetainWorkspaceData(new TypeError("Network unavailable"))).toBe(true);
+  });
+
   it("flags a reply after a request or environment revision changes without overwriting the original reply", () => {
     const sent = { ...tab, reply: { result: execution, environment: "env/revision", revision: 0 } };
     expect(replyIsStale(sent, "env/revision")).toBe(false);
     expect(replyIsStale(sent, "env/updated")).toBe(true);
+    expect(replyIsStale(sent, "local-device/env/revision")).toBe(true);
     const edited = changeDraft(sent, { timeout: "50" });
     expect(replyIsStale(edited, "env/revision")).toBe(true);
     expect(edited.reply?.result).toBe(execution);

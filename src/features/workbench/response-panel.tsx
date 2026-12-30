@@ -1,6 +1,7 @@
 /** Purpose: Displays per-tab redacted responses, safe previews and measured execution details. */
 
 import { useId, useMemo, useState, type ReactNode } from "react";
+import { useAgent } from "./local-agents";
 import { AlertCircle, Clock3, Database, Download, FileJson, Radio } from "lucide-react";
 import type { RequestExecutionResult, RequestInspection } from "@/engine/types/response.types";
 import { CodeViewer, CopyButton } from "@/features/playground/workspace-code";
@@ -16,6 +17,7 @@ import { MAX_HTML_PREVIEW, safeHtmlDocument } from "./safe-response-preview";
 
 const errorLabels = { "invalid-request": "Invalid request", "network-error": "Network error", timeout: "Request timed out", cancelled: "Cancelled" };
 const failureLabels = { "invalid-url": "Invalid URL", "blocked-destination": "Destination blocked", unavailable: "Execution unavailable",
+  cancelled: "Cancelled", timeout: "Timed out",
   "dns-failure": "DNS resolution failed", "connection-failure": "Connection failed", "tls-failure": "TLS verification failed",
   "request-limit": "Request limit reached", "response-limit": "Response limit reached", "rate-limit": "Rate limit reached" };
 
@@ -76,6 +78,7 @@ export function ResponsePanel({ result, tab, setTab, pretty, setPretty, busy, ca
 }) {
   const group = useId();
   const openAssistant = useAssistantEntry();
+  const agent = useAgent();
   const [find, setFind] = useState(false);
   const response = result?.kind === "response" ? result : undefined;
   const presentation = useMemo(() => response ? responsePresentation(response) : undefined, [response]);
@@ -103,6 +106,7 @@ export function ResponsePanel({ result, tab, setTab, pretty, setPretty, busy, ca
     <div className="dp-response-top">
       <div className="dp-response-title"><Radio size={15} /><strong id={headingId} tabIndex={-1}>Response</strong></div>
       {response && <div className="dp-response-meta" role="status" aria-label="Response metadata">
+        {agent?.local && !stale && <span title={agent.device?.name}>Local Agent</span>}
         <span className="dp-status" data-tone={response.statusCode < 400 ? "positive" : response.statusCode < 500 ? "warning" : "negative"}><i className="dp-dot" />HTTP {response.statusCode}</span>
         <span><Clock3 size={13} />{response.durationMs.toFixed(1)} ms</span>
         <span title={capture ? "Response body bytes read before redaction, after transfer decoding" : "Redacted capture size"}><Database size={13} />{capture?.bytes ?? bytes} B{capture?.complete === false ? "+" : ""}</span>

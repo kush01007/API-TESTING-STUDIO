@@ -14,6 +14,8 @@ import { ActionMenu } from "./action-menu";
 import { AssistantAction } from "./assistant-entry";
 import { Blank, Dialog, Divider } from "./controls";
 import { HistoryEvidence } from "./history-evidence";
+import { DiagnosisView } from "./diagnosis";
+import { ContractEvidence } from "./contract-entry";
 import { ExecutionExport, ReportExport, type ExportChoice } from "./report-export";
 
 type Project = { id: string; name: string };
@@ -37,7 +39,8 @@ function ExecutionTime({ value }: { value: string }) {
   return <time dateTime={value} title={exactTime.format(date)}>{label ? label + ", " + date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : localTime.format(date)}</time>;
 }
 
-export function HistoryView({ workspaceId, projects, initialFilters, saveFilters, canEdit, executionAvailable, openRequest, initialRun }: {
+export function HistoryView({ workspaceId, projects, initialFilters, saveFilters, canEdit, executionAvailable, openRequest, openEnvironment, initialRun }: {
+  openEnvironment?: (project: string) => void;
   workspaceId: string; projects: Project[]; initialFilters: FilterState; saveFilters: (filters: FilterState) => void; canEdit: boolean; executionAvailable: boolean;
   openRequest: (project: string, request: string) => void;
   initialRun?: string;
@@ -48,7 +51,7 @@ export function HistoryView({ workspaceId, projects, initialFilters, saveFilters
   const [advanced, setAdvanced] = useState(false);
   const [advancedDraft, setAdvancedDraft] = useState(initialFilters);
   const [split, setSplit] = useState(defaultHistoryWidth);
-  const [inspectorTab, setInspectorTab] = useState<"overview" | "evidence">("overview");
+  const [inspectorTab, setInspectorTab] = useState<"overview" | "evidence" | "diagnosis">("overview");
   const retainOffPage = useRef(Boolean(initialRun));
   const [offPage, setOffPage] = useState(Boolean(initialRun));
   const rowAction = useRef<AbortController>(null);
@@ -82,13 +85,15 @@ export function HistoryView({ workspaceId, projects, initialFilters, saveFilters
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let busy = false;
     async function poll() {
+      if (document.hidden) { timer = setTimeout(poll, 30_000); return; }
       try {
         const query = applied.project ? "?" + new URLSearchParams({ project: applied.project }) : "";
         const { jobs } = await teamRequest<{ jobs: QueuedJob[] }>("ci" + query, "GET", undefined, controller.signal, workspaceId);
-        if (!controller.signal.aborted) setQueued(jobs);
+        if (!controller.signal.aborted) { busy = jobs.some((job) => job.state === "QUEUED" || job.state === "RUNNING"); setQueued(jobs); }
       } catch { if (!controller.signal.aborted) setQueued([]); }
-      finally { if (!controller.signal.aborted) timer = setTimeout(poll, 4000); }
+      finally { if (!controller.signal.aborted) timer = setTimeout(poll, busy ? 4000 : 30_000); }
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
@@ -202,6 +207,7 @@ export function HistoryView({ workspaceId, projects, initialFilters, saveFilters
   if (applied.sort !== "newest") chips.push({ key: "sort", label: "Sort: " + applied.sort });
   const showInspector = offPage || Boolean(listing?.value && rows.some(({ id }) => id === selected));
   const hasEvidence = Boolean(run && (run.results.length || run.evidence && Object.values(run.evidence).some(Boolean)));
+  const failed = run?.status === "FAIL" || run?.status === "ERROR" || run?.results.some((item) => item.status === "FAIL" || item.status === "ERROR");
   const exportChoices: ExportChoice[] = [];
   if (checked.size) exportChoices.push({ scope: { mode: "selected", ids: [...checked.keys()], projectId: applied.project || null },
     kinds: [...new Set(checked.values())], description: `${checked.size} selected across History pages.` });
@@ -366,9 +372,11 @@ export function HistoryView({ workspaceId, projects, initialFilters, saveFilters
             <ExecutionExport workspaceId={workspaceId} projectId={run.projectId} id={run.id} kind={run.kind} description={`${run.name} · ${run.project}`} />
           </div>
           {(!run.canReplay || !executionAvailable) && <p className="dp-help-line">{!executionAvailable ? "Execution is unavailable for this workspace." : run.replayUnavailable}</p>}
-          {hasEvidence && <Tabs label="Execution evidence" group="dp-history-evidence" value={inspectorTab}
-            items={[["overview", "Overview"], ["evidence", run.kind === "REGRESSION" ? "Comparison & evidence" : "Evidence & results"]]} onChange={setInspectorTab} />}
-          <TabPanel group="dp-history-evidence" id="overview" active={inspectorTab === "overview" || !hasEvidence} className="dp-history-overview">
+          {(hasEvidence || failed) && <Tabs label="Execution evidence" group="dp-history-evidence" value={inspectorTab}
+            items={[["overview", "Overview"], ...(failed ? [["diagnosis", "Diagnosis"] as const] : []),
+              ...(hasEvidence ? [["evidence", run.kind === "REGRESSION" ? "Comparison & evidence" : "Evidence & results"] as const] : [])]} onChange={setInspectorTab} />}
+          <TabPanel group="dp-history-evidence" id="overview" active={inspectorTab === "overview" || !(hasEvidence || failed)} className="dp-history-overview">
+          {inspectorTab === "overview" && <ContractEvidence workspaceId={workspaceId} projectId={run.projectId} run={run.id} />}
           <dl className="dp-metadata">
             <div><dt>Started</dt><dd><ExecutionTime value={run.startedAt} /></dd></div>
             <div><dt>Duration</dt><dd>{run.durationMs.toFixed(1)} ms</dd></div>
@@ -376,6 +384,8 @@ export function HistoryView({ workspaceId, projects, initialFilters, saveFilters
             {run.httpStatus !== null && <div><dt>HTTP status</dt><dd>{run.httpStatus}</dd></div>}
             {run.actor && <div><dt>Executed by</dt><dd>{run.actor}</dd></div>}
             <div><dt>Source</dt><dd>{historySource(run.source)}</dd></div>
+            {run.localDeviceName && <div><dt>Local Agent</dt><dd>{run.localDeviceName}</dd></div>}
+            {run.localDeviceName && run.evidence?.privateLocal && <div><dt>Evidence</dt><dd>Response synchronization was off. Reports and diagnosis have only execution metadata and contract verdicts.</dd></div>}
             {(run.source === "SCHEDULED" || run.source === "MONITORING") && ciRun?.scheduleName && <div><dt>{run.source === "MONITORING" ? "Monitor" : "Schedule"}</dt><dd>{ciRun.scheduleName}</dd></div>}
             {(run.source === "SCHEDULED" || run.source === "MONITORING") && ciRun?.intendedAt && <div><dt>Intended execution</dt><dd><ExecutionTime value={ciRun.intendedAt} /></dd></div>}
             {ciRun?.branch && <div><dt>CI branch</dt><dd>{ciRun.branch}</dd></div>}
@@ -400,6 +410,13 @@ export function HistoryView({ workspaceId, projects, initialFilters, saveFilters
           {run.request && (run.kind === "SUITE" || run.kind === "CASE") && !run.suite && <p className="dp-help-line">The suite was a draft or its saved definition is unavailable.</p>}
           </TabPanel>
           {hasEvidence && <TabPanel group="dp-history-evidence" id="evidence" active={inspectorTab === "evidence"} className="dp-history-evidence-content"><HistoryEvidence key={run.id} run={run} /></TabPanel>}
+          {failed && inspectorTab === "diagnosis" && <TabPanel group="dp-history-evidence" id="diagnosis" active>
+            <DiagnosisView key={run.id} run={run} workspaceId={workspaceId} openRequest={() => openRequest(run.projectId, run.request!.id)}
+              openEnvironment={run.environment && openEnvironment ? () => openEnvironment(run.projectId) : undefined}
+              openRun={(id) => selectExecution(id, true)}
+              rerun={canEdit && run.canReplay && executionAvailable && !busy ? () => setConfirmRun(true) : undefined}
+              openDefinition={run.workflow || run.suite ? () => setResource({ kind: run.workflow ? "workflow" : "suite", link: (run.workflow ?? run.suite)!, run }) : undefined} />
+          </TabPanel>}
         </div>}
       </section>
     </div>
@@ -420,7 +437,10 @@ export function HistoryView({ workspaceId, projects, initialFilters, saveFilters
   </div>;
 }
 
-function CurrentHistoryResource({ workspaceId, resource, close }: { workspaceId: string; resource: Resource; close: () => void }) {
+export function CurrentHistoryResource({ workspaceId, resource, close }: {
+  workspaceId: string; resource: { kind: Resource["kind"]; link: Pick<HistoryLink, "id" | "name">; run: Pick<HistoryDetail, "projectId"> & Partial<Pick<HistoryDetail, "request">> };
+  close: () => void;
+}) {
   const [reply, setReply] = useState<{ definition?: unknown; error?: string }>();
   useEffect(() => {
     const controller = new AbortController();

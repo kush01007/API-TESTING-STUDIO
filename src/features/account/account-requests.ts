@@ -5,7 +5,7 @@ import { jsonResponse, readJson } from "@/lib/http";
 import { reserveAuthAttempt } from "@/lib/security/rateLimiter";
 import { isStudioRequest } from "@/lib/security/studioRequest";
 
-export const unavailable = () => jsonResponse({ message: "Accounts are unavailable. Check your database connection and migrations." }, 503);
+export const unavailable = () => jsonResponse({ message: "Account services are unavailable. Try again shortly." }, 503);
 export const signInRequired = () => jsonResponse({ message: "Sign in to continue." }, 401);
 
 export function accountGuard(request: Request) {

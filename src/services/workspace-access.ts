@@ -58,7 +58,7 @@ export async function inWorkspace<T>(workspaceId: string, userId: string, permis
 }
 
 type ActivityAction = "created" | "updated" | "deleted" | "invited" | "resent" | "accepted" | "cancelled" | "removed" | "role changed" | "left" | "renamed" | "duplicated";
-type ActivityResource = "workspace" | "member" | "invitation" | "project" | "collection" | "saved request" | "environment";
+type ActivityResource = "workspace" | "member" | "invitation" | "project" | "collection" | "saved request" | "environment" | "AI settings";
 
 export async function recordWorkspaceActivity(tx: WorkspaceTransaction, access: Pick<WorkspaceAccess, "id" | "userId">,
   action: ActivityAction, resourceType: ActivityResource, resourceId: string) {

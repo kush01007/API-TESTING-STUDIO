@@ -3,11 +3,12 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 import dynamic from "next/dynamic";
 import { ChartColumnIncreasing, RefreshCw } from "lucide-react";
-import { Button, LoadingState, Notice } from "@/features/playground/workspace-controls";
+import { Button, LoadingState, Notice, Tabs } from "@/features/playground/workspace-controls";
+import { CoverageView } from "./coverage-view";
 import { historySources, type AnalyticsData, type HistoryOutcome } from "@/features/workspace/history-data";
 import { calendarBoundary, calendarRange } from "@/features/workspace/history-dates";
 import { analyticsHistoryFilters, type HistoryFilterState } from "@/features/workspace/history-navigation";
-import { teamRequest } from "@/features/workspace/team-client";
+import { canRetainWorkspaceData, teamRequest } from "@/features/workspace/team-client";
 import { Blank } from "./controls";
 import { ReportExport } from "./report-export";
 
@@ -50,10 +51,14 @@ function Ranked({ slow, rows }: { slow?: boolean; rows: AnalyticsData["slowest"]
   </section>;
 }
 
-export function AnalyticsView({ workspaceId, projectId, projects, chooseProject, openHistory }: {
+export function AnalyticsView({ workspaceId, projectId, projects, chooseProject, openHistory, actions, notify, active }: {
+  actions: React.ComponentProps<typeof CoverageView>["actions"];
+  notify: React.ComponentProps<typeof CoverageView>["notify"];
+  active: boolean;
   workspaceId: string; projectId: string; projects: { id: string; name: string }[]; chooseProject: (id: string) => void;
   openHistory: (filters: HistoryFilterState) => void;
 }) {
+  const [tab, setTab] = useState<"executions" | "coverage">("executions");
   const [mode, setMode] = useState<Range>("7");
   const [draft, setDraft] = useState(() => calendarRange(7));
   const [range, setRange] = useState(draft);
@@ -72,12 +77,17 @@ export function AnalyticsView({ workspaceId, projectId, projects, chooseProject,
   const pending = !shown;
 
   useEffect(() => {
+    if (tab !== "executions" || !active) return;
     const controller = new AbortController();
     teamRequest<AnalyticsData>("analytics?" + query, "GET", undefined, controller.signal, workspaceId)
       .then((metrics) => { if (!controller.signal.aborted) setResponse({ key, scope, metrics }); })
-      .catch((error) => { if (!controller.signal.aborted) setResponse((previous) => ({ key, scope, metrics: previous?.scope === scope ? previous.metrics : undefined, error: error instanceof Error ? error.message : "Could not load analytics." })); });
+      .catch((error) => {
+        if (!controller.signal.aborted) setResponse((previous) => ({ key, scope,
+          metrics: canRetainWorkspaceData(error) && previous?.scope === scope ? previous.metrics : undefined,
+          error: error instanceof Error ? error.message : "Could not load analytics." }));
+      });
     return () => controller.abort();
-  }, [key, query, scope, workspaceId]);
+  }, [key, query, scope, workspaceId, tab, active]);
 
   function apply(event: FormEvent) {
     event.preventDefault();
@@ -96,8 +106,10 @@ export function AnalyticsView({ workspaceId, projectId, projects, chooseProject,
   }
 
   return <div className="dp-workpage dp-history-page dp-analytics-page">
+    <Tabs label="Analytics" group="dp-analytics" value={tab} items={[["executions", "Executions"], ["coverage", "Coverage"]]} onChange={setTab} />
+    <div role="tabpanel" aria-labelledby={"dp-analytics-tab-" + tab} id={"dp-analytics-panel-" + tab} className="dp-analytics-content">
     <div className="dp-analytics-toolbar"><header className="dp-page-heading"><div className="dp-page-title"><span className="dp-page-icon"><ChartColumnIncreasing size={20} /></span><div>
-      <h1>Execution Analytics</h1><p>{readableDay(range.start)}{range.start !== range.end && <> – {readableDay(range.end)}</>}</p>
+      <h1>{tab === "coverage" ? "API Coverage" : "Execution Analytics"}</h1><p>{readableDay(range.start)}{range.start !== range.end && <> – {readableDay(range.end)}</>}</p>
     </div></div></header>
     <form className="dp-history-filters" aria-label="Analytics date range" onSubmit={apply}>
       <label className="dp-field">Project<select className="studio-control" value={projectId} onChange={(event) => chooseProject(event.target.value)}>
@@ -115,12 +127,14 @@ export function AnalyticsView({ workspaceId, projectId, projects, chooseProject,
         <label className="dp-field">Through<input className="studio-control" type="date" value={draft.end} onChange={(event) => setDraft({ ...draft, end: event.target.value })} /></label>
         <Button variant="primary" type="submit">Apply range</Button>
       </>}
-      <Button className="dp-analytics-refresh" title="Refresh analytics" aria-label="Refresh analytics" disabled={pending} onClick={() => setRefresh((value) => value + 1)}><RefreshCw size={16} aria-hidden="true" /></Button>
-      <ReportExport workspaceId={workspaceId} label="Export Analytics" scopes={projectId ? [{
+      <Button className="dp-analytics-refresh" title="Refresh analytics" aria-label="Refresh analytics" disabled={tab === "executions" && pending} onClick={() => setRefresh((value) => value + 1)}><RefreshCw size={16} aria-hidden="true" /></Button>
+      {tab === "executions" && <ReportExport workspaceId={workspaceId} label="Export Analytics" scopes={projectId ? [{
         scope: { mode: "analytics", query }, description: `${projects.find(({ id }) => id === projectId)?.name ?? "Selected project"} · ${readableDay(range.start)} through ${readableDay(range.end)} · ${Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC"}`,
-      }] : []} reason="Select a project to export its Analytics." />
+      }] : []} reason="Select a project to export its Analytics." />}
     </form></div>
     {validation && <Notice tone="error">{validation}</Notice>}
+    {tab === "coverage" ? active && <CoverageView key={projectId} workspaceId={workspaceId} projectId={projectId}
+      query={query} start={range.start} end={range.end} actions={actions} notify={notify} refresh={refresh} /> : <>
     {pending && !metrics && <LoadingState>Loading analytics…</LoadingState>}
     {pending && metrics && <p className="dp-analytics-update" role="status">Refreshing analytics… Showing last loaded values.</p>}
     {shown?.error && <><Notice tone="error">{shown.error}{metrics && " Showing last loaded values."}</Notice><Button onClick={() => setRefresh((value) => value + 1)}>Retry analytics</Button></>}
@@ -142,5 +156,7 @@ export function AnalyticsView({ workspaceId, projectId, projects, chooseProject,
         <Ranked slow rows={metrics.slowest} /><Ranked rows={metrics.failing} />
       </div>
     </> : <Blank icon={<ChartColumnIncreasing size={18} />} title="No executions in this range">Choose a wider date range or execute a request or test in this project.</Blank>)}
+    </>}
+    </div>
   </div>;
 }

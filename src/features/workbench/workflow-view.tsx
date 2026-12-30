@@ -24,8 +24,10 @@ import { RequestJsonEditor } from "./request-code-editor";
 import { Blank } from "./controls";
 import { MAX_PLAYGROUND_ASSERTIONS } from "@/features/playground/playground-test-config";
 import { beginExecution } from "@/features/playground/execution-client";
+import { useAgent, TargetSelector } from "./local-agents";
 import { AutomationLibrary, type SavedItem } from "./automation-library";
 import { ExecutionExport } from "./report-export";
+import { ContractEvidence } from "./contract-entry";
 import { AssistantAction } from "./assistant-entry";
 import { VariableReferences } from "./variable-references";
 import type { EnvironmentDetails } from "@/features/workspace/environment-data";
@@ -187,6 +189,7 @@ export function PlaygroundWorkflow({ ref, workspaceId, projectId, readOnly = fal
   const addInFlight = useRef(false);
   const [addError, setAddError] = useState("");
   const inFlight = useRef(false);
+  const agent = useAgent();
   const execution = useRef<ReturnType<typeof beginExecution>>(null);
   useEffect(() => () => execution.current?.abort(), []);
   const [saved, setSaved] = useState<SavedItem<WorkflowConfig> | null>(null);
@@ -231,7 +234,7 @@ export function PlaygroundWorkflow({ ref, workspaceId, projectId, readOnly = fal
     setOutcome(null);
     setRunNotice("");
     setRunning(true);
-    const tracked = beginExecution(workspaceId);
+    const tracked = beginExecution(workspaceId, agent?.headers);
     execution.current = tracked;
     try {
       const config: WorkflowConfig = { steps: stepsRef.current.map(buildStep), timeoutMs: Number(timeout) };
@@ -278,7 +281,7 @@ export function PlaygroundWorkflow({ ref, workspaceId, projectId, readOnly = fal
       <div className="dp-actions"><Button disabled={!running} onClick={() => void execution.current?.cancel()}>Cancel</Button>
         <Button variant="primary" disabled={running || adding || !steps.length || needsExpectedStatus || !validTimeout || readOnly || environmentPending || !executionAvailable}
           title={!executionAvailable ? "API execution is unavailable for this workspace." : undefined} onClick={run}><Play size={14} />{running ? "Running chain…" : "Run chain"}</Button></div></div>
-    <div className="dp-pane-toolbar dp-workflow-toolbar">{environmentControls}{sandboxAvailable && <Button disabled={running || adding || readOnly} onClick={loadExample}>Load Sandbox Example</Button>}
+    <div className="dp-pane-toolbar dp-workflow-toolbar"><TargetSelector busy={running} url={steps[0]?.url} />{environmentControls}{sandboxAvailable && <Button disabled={running || adding || readOnly} onClick={loadExample}>Load Sandbox Example</Button>}
       {(saved || steps.length > 0 || result) && <AssistantAction label="Analyze workflow" prompt="Explain this workflow, its variable dependencies and any observed step failures."
         attachments={() => [
           ...(saved && !edited ? [{ kind: "workflow" as const, id: saved.id, name: saved.name }] : [{ kind: "workflow-draft" as const, value: { steps: stepsRef.current.map(({ name, url, method, extract }) => ({ name, request: { url, method }, extract })) } }]),
@@ -336,6 +339,7 @@ export function PlaygroundWorkflow({ ref, workspaceId, projectId, readOnly = fal
       {result ? <div className="min-w-0 space-y-2 p-3">
       <div className="dp-pane-toolbar dp-report-result-tools"><h2 className="text-[15px] font-semibold">Chain results</h2>
         <ExecutionExport workspaceId={workspaceId} projectId={outcome?.projectId} id={outcome?.runId} kind="WORKFLOW" description={outcome?.name ?? "Last chain execution"} /></div>
+        <ContractEvidence workspaceId={workspaceId} projectId={outcome?.projectId} run={outcome?.runId} />
       <p role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line bg-panel px-3 py-2">
         <ExecutionBadge status={result.status} />
         <span>{result.summary.total} steps</span><span className="text-positive">{result.summary.passed} passed</span><span className="text-negative">{result.summary.failed} failed</span>

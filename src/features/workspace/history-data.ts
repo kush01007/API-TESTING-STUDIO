@@ -11,7 +11,7 @@ export const executionHeader = "x-studio-execution";
 export const historyPageSize = 30;
 export const historyKinds = { REQUEST: "API request", SUITE: "Test suite", CASE: "Test case", ASSERTION: "Response assertions", WORKFLOW: "Workflow", REGRESSION: "Regression" } as const;
 export const historyOutcomes = { PASS: "Passed", FAIL: "Failed", ERROR: "Error", CANCELLED: "Cancelled", SKIPPED: "Skipped" } as const;
-export const historySources = { WEB: "Manual", SCHEDULED: "Scheduled", MONITORING: "Monitoring", CLI: "CLI", GITHUB: "GitHub Actions" } as const;
+export const historySources = { LOCAL: "Local Agent", WEB: "Manual", SCHEDULED: "Scheduled", MONITORING: "Monitoring", CLI: "CLI", GITHUB: "GitHub Actions" } as const;
 export type HistorySource = keyof typeof historySources;
 export function historySource(value?: string) { return historySources[value as HistorySource] ?? historySources.WEB; }
 export type HistoryKind = keyof typeof historyKinds;
@@ -60,7 +60,7 @@ export type HistoryItem = {
   startedAt: string; durationMs: number; method: string | null; target: string | null; httpStatus: number | null;
   environment: string | null; caseCount: number | null; assertionCount: number | null; assertionsPassed: number | null;
   canReplay?: boolean; definitionKind?: "request" | "suite" | "workflow" | "baseline";
-  source?: string;
+  source?: string; localDeviceName?: string | null;
 };
 export type HistoryLink = { id: string; name: string; revision: string };
 export type HistoryDetail = HistoryItem & {
@@ -71,7 +71,7 @@ export type HistoryDetail = HistoryItem & {
     scheduleName?: string; intendedAt?: string; trigger?: string; targetRevision?: string } | null;
   evidence?: { request?: HttpRequest; response?: HttpResponse; execution?: RequestExecutionResult; baseline?: HttpResponse;
     result?: { status: string; differences: { path: string; category: string; severity: string; previous?: unknown; current?: unknown }[] };
-    omitted?: boolean };
+    omitted?: boolean; privateLocal?: boolean };
   results: { id: string; position: number; name: string; status: HistoryOutcome; durationMs: number; httpStatus: number | null;
     details: { request?: HttpRequest; response?: HttpResponse; assertions?: AssertionResult[]; assertionResults?: AssertionResult[];
       message?: string; omitted?: boolean; error?: { messages: string[] }; variables?: { name: string; path: string; value: unknown }[] } }[];

@@ -1,13 +1,18 @@
 /** Purpose: Builds same-origin JSON headers and reads safe account error messages. */
 
+import { invalidateAccountState } from "@/features/workbench/draft-storage";
+
 export const studioJsonHeaders = { "Content-Type": "application/json", "X-Studio-Request": "1" };
 
+export function studioClientHeaders() {
+  const account = typeof document === "undefined" ? undefined : document.querySelector<HTMLElement>("[data-studio-account]")?.dataset.studioAccount;
+  return { ...studioJsonHeaders, ...(account && { "X-Studio-Account": account }) };
+}
+
 export async function sendAccountRequest(path: string, input: object = {}, method = "POST") {
-  const response = await fetch(`/api/auth/${path}`, { method, headers: studioJsonHeaders, body: JSON.stringify(input) });
+  const response = await fetch(`/api/auth/${path}`, { method, headers: studioClientHeaders(), body: JSON.stringify(input) });
   if (response.ok && ["logout", "logout-all", "login", "signup", "reset-password", "change-password"].includes(path)) {
-    try {
-      for (const key of Object.keys(sessionStorage)) if (key.startsWith("studio.workbench:")) sessionStorage.removeItem(key);
-    } catch { /* Private browsing can disable session storage. */ }
+    await invalidateAccountState();
   }
   return response;
 }

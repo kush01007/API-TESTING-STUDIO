@@ -8,13 +8,21 @@ import { Writable } from "node:stream";
 import { setTimeout as wait } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { credential } from "./credentials.js";
+import { agentCommand } from "./agent.js";
+import { contractExit } from "./contract-gates.js";
 
-const version = "0.1.0";
+const version = "0.2.0";
 const help = `API Testing Studio CLI ${version}
   studio auth <login|status|logout> [--profile NAME] [--server URL]
+  studio agent <pair|start|status|diagnose|stop|disconnect|remove> [--server URL] [--profile NAME]
+  studio agent start --allow ORIGIN [--allow ORIGIN] [--ca FILE] [--secret LOCAL_NAME]
+  studio agent start --headless --workspace UUID --project UUID --types suites,workflows --allow ORIGIN
+  studio run <suite|workflow|regression> --id UUID --device UUID
   studio list <workspaces|projects|environments|suites|workflows|baselines|cases> [--id SUITE]
   studio run <suite|workflow|regression> --id UUID [--id UUID] [--case ID]
   studio status UUID | studio cancel UUID | studio report UUID --format json|junit
+  studio list contracts | studio compare --id UUID [--from N] [--to N] [--fail-breaking]
+  studio contracts --fail-breaking
 
 Options
   --config PATH          Non-sensitive JSON config (default studio.config.json)
@@ -24,6 +32,7 @@ Options
   --environment UUID   Resolve a saved environment
   --timeout SECONDS     Wait up to this long for execution (default 600)
   --detach              Submit without waiting
+  --contracts           Validate approved contracts and fail on violations
   --json                Machine-readable output
   --json-out PATH       Save a JSON report (or manifest for multiple runs)
   --junit-out PATH      Save JUnit XML (multiple runs use numbered files)
@@ -70,9 +79,12 @@ async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     help: { type: "boolean", short: "h" }, version: { type: "boolean" }, json: { type: "boolean" }, stdin: { type: "boolean" },
     detach: { type: "boolean" }, id: { type: "string", multiple: true }, case: { type: "string" },
+    allow: { type: "string", multiple: true }, secret: { type: "string", multiple: true }, ca: { type: "string" },
+    headless: { type: "boolean" }, workspace: { type: "string" }, types: { type: "string" }, device: { type: "string" }, name: { type: "string" },
     profile: { type: "string" }, server: { type: "string" }, config: { type: "string" }, project: { type: "string" },
     environment: { type: "string" }, timeout: { type: "string" }, format: { type: "string" }, key: { type: "string" },
     "json-out": { type: "string" }, "junit-out": { type: "string" },
+    contracts: { type: "boolean" }, "fail-breaking": { type: "boolean" }, from: { type: "string" }, to: { type: "string" },
   } });
   const [command, subject] = positionals;
   if (values.version || command === "version") { output(version); return; }
@@ -91,6 +103,7 @@ async function main() {
     throw new Error("Use a canonical HTTPS origin, or HTTP loopback for local development.");
   }
   const server = url.origin;
+  if (command === "agent") return agentCommand(subject, server, profile, values, () => readToken(Boolean(values.stdin)));
   if (command === "auth" && subject === "logout") {
     await credential(server, profile, "delete");
     output("Removed the locally stored credential. Environment tokens are managed by the caller.");
@@ -118,6 +131,17 @@ async function main() {
       throw new Error("Secure credential storage is unavailable. Use STUDIO_TOKEN for this session.");
     }
     output(status);
+    return;
+  }
+  if (command === "list" && subject === "contracts") { output(await api("contracts")); return; }
+  if (command === "compare" || command === "contracts") {
+    const query = new URLSearchParams();
+    if (values.from) query.set("from", values.from);
+    if (values.to) query.set("to", values.to);
+    const result = command === "compare" ? await api<{ breaking: number }>("contracts/" + id(values.id?.[0]) + "/compare?" + query)
+      : await api<{ breaking: number }[]>("contracts/gates");
+    output(result);
+    process.exitCode = contractExit(Array.isArray(result) ? result : [result], !!values["fail-breaking"]);
     return;
   }
   if (command === "list") {
@@ -165,7 +189,7 @@ async function main() {
         job = await api<Job>("executions", "POST", {
           kind, id: definition, projectId: values.project ?? process.env.STUDIO_PROJECT ?? config.project,
           environmentId: values.environment ?? process.env.STUDIO_ENVIRONMENT ?? config.environment,
-          caseId: values.case, overrides, source: metadata ? "GITHUB" : "CLI", metadata,
+          localDeviceId: values.device, caseId: values.case, overrides, source: metadata ? "GITHUB" : "CLI", metadata, contracts: values.contracts,
         }, key);
       } catch (error) {
         process.stderr.write(`Submission key ${key}. Reuse it with --key to safely retry the same inputs.\n`);

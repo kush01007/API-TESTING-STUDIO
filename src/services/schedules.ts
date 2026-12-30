@@ -11,6 +11,7 @@ import { enqueueSchedule } from "./schedule-queue";
 import { recordMonitorSample } from "./monitor-samples";
 import { scheduleEnvironment, scheduleTarget } from "./schedule-target";
 import { inWorkspace, workspaceNotFound, type WorkspaceAccess, type WorkspaceTransaction } from "./workspace-access";
+import { authorizedDevice } from "./local-agents";
 
 type Scope = { workspaceId: string; projectId: string; actorId: string };
 const projectWhere = ({ workspaceId, projectId }: Scope) => ({ workspaceId, projectId });
@@ -28,7 +29,13 @@ export async function readSchedules(scope: Scope, query: URLSearchParams) {
       const catalog = await discoverCi(project, tx);
       const requests = await tx.savedRequest.findMany({ where: { projectId: scope.projectId, method: { not: null } },
         select: { id: true, name: true }, orderBy: [{ name: "asc" }, { id: "asc" }], take: 200 });
-      return { ...catalog, requests, owner: access.role === "OWNER" };
+      const devices = await tx.localDevice.findMany({ where: { userId: scope.actorId, expiresAt: { gt: new Date() },
+        permissions: { path: ["headless"], equals: true } }, select: { id: true, name: true, permissions: true } });
+      const agents = devices.filter(({ permissions }) => {
+        const policy = permissions as { workspace: string; project: string };
+        return policy.workspace === scope.workspaceId && policy.project === scope.projectId;
+      }).map(({ id, name }) => ({ id, name }));
+      return { ...catalog, requests, agents, owner: access.role === "OWNER" };
     }
     if (query.has("id")) {
       const id = idOf(query.get("id"));
@@ -99,9 +106,15 @@ async function reviewedValues(tx: WorkspaceTransaction, access: WorkspaceAccess,
     throw jsonResponse({ message: "A workspace Owner must explicitly authorize recurring requests that may modify target data." }, 403);
   }
   if (retries && !target.readOnly) throw new WorkspaceInputError("Retries are available only for read-only targets.");
+  const localDeviceId = optionalId(data.localDeviceId);
+  if (localDeviceId) {
+    if (retries) throw new WorkspaceInputError("Local Agent schedules cannot retry automatically.");
+    await authorizedDevice(tx, { ...scope, userId: scope.actorId, deviceId: localDeviceId,
+      source: "SCHEDULED", kind: targetKind === "requests" ? "request" : targetKind }, false);
+  }
   const nextRunAt = nextScheduleRun(rule, now);
   if (!nextRunAt) throw new WorkspaceInputError("There are no occurrences in the selected date range.");
-  return { ...rule, name, targetKind, targetId, targetName: target.input.name, targetRevision: target.revision,
+  return { ...rule, localDeviceId, name, targetKind, targetId, targetName: target.input.name, targetRevision: target.revision,
     environmentId, environmentName: environment?.name ?? null, environmentRevision: environment?.revision ?? null,
     allowWrites: !target.readOnly, retries, nextRunAt };
 }
@@ -130,6 +143,9 @@ export function writeSchedule(scope: Scope, data: Record<string, unknown>) {
       throw jsonResponse({ message: "Only a workspace Owner may manage this write-capable schedule." }, 403);
     }
     const where = { id: row.id }, revision = { increment: 1 };
+    if (row.localDeviceId && row.actorId !== access.userId && !["pause", "cancel", "delete"].includes(String(data.action))) {
+      throw jsonResponse({ message: "Only the registered device owner may run or change a local schedule." }, 403);
+    }
     if (data.action === "run") {
       if (!await ciReady(scope.workspaceId)) throw jsonResponse({ message: "No execution worker is ready for this workspace." }, 503);
       if (row.allowWrites && data.confirm !== true) throw new WorkspaceInputError("Confirm this execution may modify target data.");
@@ -141,7 +157,7 @@ export function writeSchedule(scope: Scope, data: Record<string, unknown>) {
       const { name, targetId, targetKind, targetName, targetRevision, environmentId, environmentName, environmentRevision,
         cadence, intervalMinutes, cron, timezone, startsAt, endsAt, anchor, missedPolicy, retries, allowWrites } = row;
       return { schedule: await tx.testSchedule.create({ data: { ...scope, name: `${name.slice(0, 90)} copy`, targetId, targetKind, targetName,
-        targetRevision, environmentId, environmentName, environmentRevision, cadence, intervalMinutes, cron, timezone,
+        targetRevision, localDeviceId: row.localDeviceId, environmentId, environmentName, environmentRevision, cadence, intervalMinutes, cron, timezone,
         startsAt, endsAt, anchor, missedPolicy, retries, allowWrites, paused: true } }) };
     }
     if (data.action === "rename") return { schedule: await tx.testSchedule.update({ where, data: { name: nameOf(data.name) } }) };

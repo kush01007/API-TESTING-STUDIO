@@ -1,5 +1,7 @@
 # Platform authentication and workspace access
 
+For the current account-switch safeguards, browser recovery policy and deployment checks, see [Security review](SECURITY_REVIEW.md).
+
 Platform authentication identifies the person signed in to the studio. Authorization limits what that account can access. The Request Builder’s Auth tab configures credentials for the separate API under test. The studio session is never forwarded to the sandbox.
 
 ## Email/password sign-in and sessions

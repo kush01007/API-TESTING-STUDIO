@@ -15,6 +15,8 @@ import { canonicalTarget, resolvePublicDestination, targetHostname, type Resolve
 import { destinationPermitted, developmentSandbox, externalConfiguration, workspacePermitted, type ExternalConfiguration } from "./outbound-config";
 import { chargeExternalAddress, chargeExternalHop, type ExecutionActor } from "./outbound-quota";
 import { outboundEvent, type ExecutionPermit } from "./outbound-store";
+import { localExecution } from "@/services/local-transport";
+import type { LocalScope } from "@/engine/local/protocol";
 
 const sandboxAgent = new Agent({ connections: 8 });
 const managedHeaders = new Set(["connection", "content-length", "expect", "forwarded", "host", "keep-alive",
@@ -246,7 +248,8 @@ function openClient(url: URL, destination: { address: string; family: 4 | 6 }, l
     connect });
 }
 
-export function hostedExecution(actor: ExecutionActor, projectId?: string, permit?: ExecutionPermit) {
+export function hostedExecution(actor: ExecutionActor & { local?: LocalScope }, projectId?: string, permit?: ExecutionPermit) {
+  if (actor.local) return localExecution(actor.local);
   const config = externalConfiguration();
   const { workspaceId } = actor;
   const external = config && workspaceId && projectId && externalTransport(config, { userId: actor.userId, workspaceId },

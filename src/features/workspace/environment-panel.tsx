@@ -29,7 +29,7 @@ export function EnvironmentSelector({ catalog, manage }: { catalog: Catalog; man
   </div>;
 }
 
-export function EnvironmentUrlPreview({ template, catalog }: { template: string; catalog: Catalog }) {
+export function EnvironmentUrlPreview({ template, catalog, local }: { template: string; catalog: Catalog; local?: boolean }) {
   if (!template.includes("{{") || !catalog.runnable) return null;
   const variables = catalog.active?.variables ?? [];
   let message: string;
@@ -41,7 +41,7 @@ export function EnvironmentUrlPreview({ template, catalog }: { template: string;
     for (const key of [...target.searchParams.keys()]) if (isSensitiveName(key)) target.searchParams.set(key, "[redacted]");
     target.hash = "";
     message = target.href;
-    blocked = target.origin !== SANDBOX_ORIGIN;
+    blocked = !local && target.origin !== SANDBOX_ORIGIN;
   } catch (error) {
     return <p className="px-1 text-xs wrap-anywhere text-warning" role="status">{error instanceof Error ? error.message : "Check the URL variables."}</p>;
   }

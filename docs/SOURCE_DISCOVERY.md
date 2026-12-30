@@ -1,5 +1,7 @@
 # Smart API Discovery
 
+Use **Record changes in Coverage** after reviewing a comparison to flag affected saved tests. See [API coverage and failure diagnosis](API_COVERAGE.md).
+
 Open **Import → Source Code** in a project with Owner or Editor access. Paste a snippet, upload files or a ZIP, or select repository files. Choose the language and framework manually when detection is ambiguous. Select the destination project and folder, set the base URL and analyze. Use the same source name and project when comparing a later selection.
 
 **Review** shows the file, line, linked handler and available field evidence. Edit the relative path, path and query parameters, sample body, expected status and optional bearer variable. Empty query values start disabled. Use a literal HTTP(S) base or a reference such as `{{baseUrl}}`. Resolve missing values in the request editor before execution. Follow existing outbound policy for any subsequent sends.

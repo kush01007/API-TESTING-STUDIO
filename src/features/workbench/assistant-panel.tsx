@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronRight, History, Plus, Paperclip, MessageSquare, X } from "lucide-react";
-import { studioJsonHeaders } from "@/features/account/account-client";
+import { studioClientHeaders } from "@/features/account/account-client";
 import { Button, LoadingState, Notice } from "@/features/playground/workspace-controls";
 import { CopyButton, JsonEditor, parseJson } from "@/features/playground/workspace-code";
 import { teamRequest } from "@/features/workspace/team-client";
@@ -257,7 +257,7 @@ export function AssistantPanel({ workspaceId, projectId, open, close, entry, cur
         prompt: text, attachments: attachments.map(compactAttachment), model, consent });
       if (new TextEncoder().encode(body).length > 192 * 1024) throw new Error("These attachments are too large together. Remove some context and try again.");
       const response = await fetch("/api/workspace/assistant", { method: "POST", signal: controller.signal,
-        headers: { ...studioJsonHeaders, [workspaceHeader]: workspaceId },
+        headers: { ...studioClientHeaders(), [workspaceHeader]: workspaceId },
         body,
       });
       await readEvents(response, controller.signal, (event) => {

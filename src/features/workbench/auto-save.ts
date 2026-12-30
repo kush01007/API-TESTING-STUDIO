@@ -20,7 +20,7 @@ export function validAutoSave(value: unknown): value is AutoSavePreference {
 }
 
 export function canAutoSave(tab: RequestTab) {
-  return Boolean(tab.saved?.revision && tab.savedId && isDirty(tab) && !currentSaveFailure(tab));
+  return Boolean(tab.saved?.revision && tab.savedId && !tab.recovered && isDirty(tab) && !currentSaveFailure(tab));
 }
 
 export function autoSaveDue(tab: RequestTab, preference: AutoSavePreference, triggered?: number) {

@@ -24,6 +24,7 @@ export function relativeTime(date: string, now: number) {
 }
 
 export const alertKinds = {
+  contract: "Contract violation", breaking: "Breaking changes",
   downtime: "API down", degraded: "API degraded", recovery: "Recovery", latency: "High latency",
   certificate: "Certificate expiry", scheduled: "Scheduled failure", workflow: "Workflow failure",
   regression: "Regression failure", failure: "Execution failure", repeated: "Repeated failures",

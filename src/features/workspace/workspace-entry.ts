@@ -6,20 +6,22 @@ import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
 import { workspaceEnabled } from "@/lib/env";
 import { listWorkspaces } from "@/services/teamWorkspace.service";
+import { getAccountSettings } from "@/services/accountSettings.service";
 import { invitationPath, pendingInvitation } from "./invitation-context";
 import { idOf } from "./workspace-data";
 import { workspaceSection } from "./workspace-location";
 
 export type WorkspaceSearchParams = Record<string, string | string[] | undefined>;
 
-export async function workspaceEntry(searchParams: Promise<WorkspaceSearchParams>, workbench = false) {
+export async function workspaceEntry(searchParams: Promise<WorkspaceSearchParams>, workbench = false, includeAccount = false) {
   const user = workspaceEnabled() ? await currentUser().catch(() => null) : null;
   if (!user) redirect(withWorkbenchReturn("/login", workbench));
   if (!user.emailVerified) redirect(withWorkbenchReturn("/verify-email", workbench));
   if (await pendingInvitation()) redirect(withWorkbenchReturn(invitationPath, workbench));
 
-  const workspaces = await listWorkspaces(user.id).catch(() => null);
-  const params = await searchParams;
+  const [workspaces, params, account] = await Promise.all([
+    listWorkspaces(user.id).catch(() => null), searchParams, includeAccount ? getAccountSettings(user.id).catch(() => null) : null,
+  ]);
   const selected = workspaces?.find((workspace) => workspace.id === params.workspace);
   const active = selected ?? workspaces?.find((workspace) => workspace.type === "PERSONAL");
   const invalidScope = Boolean(params.workspace && !selected);
@@ -30,6 +32,7 @@ export async function workspaceEntry(searchParams: Promise<WorkspaceSearchParams
   }
   return {
     initialRequest,
+    ...(includeAccount && { account }),
     user: { id: user.id, name: user.name, email: user.email },
     development: process.env.NODE_ENV === "development",
     initialWorkspaces: workspaces ?? [],

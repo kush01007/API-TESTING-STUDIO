@@ -1,9 +1,10 @@
 /** Purpose: Gates workspace persistence and translates expected errors into safe HTTP responses. */
 
 import { currentUser, type AccountSession } from "@/lib/auth";
+import { observedResponse } from "@/lib/operations";
 import { workspaceEnabled } from "@/lib/env";
 import { jsonResponse as playgroundJson, readJson } from "@/lib/http";
-import { isStudioRequest } from "@/lib/security/studioRequest";
+import { isStudioRequest, matchesAccount } from "@/lib/security/studioRequest";
 import { EnvironmentSecretError } from "@/lib/security/environment-secrets";
 import { inWorkspace, type WorkspaceAccess, type WorkspaceTransaction } from "@/services/workspace-access";
 import { workspaceHeader } from "./team-data";
@@ -11,7 +12,11 @@ import { WORKSPACE_BODY_LIMIT, WorkspaceInputError, idOf, object } from "./works
 
 type Operation = (user: AccountSession) => Promise<unknown>;
 
-export async function workspaceResponse(request: Request, operation: Operation, success = 200): Promise<Response> {
+export function workspaceResponse(request: Request, operation: Operation, success = 200) {
+  return observedResponse("workspace", () => resolveWorkspace(request, operation, success));
+}
+
+async function resolveWorkspace(request: Request, operation: Operation, success = 200): Promise<Response> {
   if (!workspaceEnabled()) {
     return playgroundJson({ message: "Persistent workspace is disabled." }, 404);
   }
@@ -24,7 +29,7 @@ export async function workspaceResponse(request: Request, operation: Operation, 
   }
   try {
     const user = await currentUser();
-    if (!user) return playgroundJson({ message: "Sign in to continue." }, 401);
+    if (!user || !matchesAccount(request, user.id)) return playgroundJson({ message: "Sign in again to continue." }, 401);
     if (!user.emailVerified) return playgroundJson({ message: "Verify your email before opening the workspace." }, 403);
     const result = await operation(user);
     return result instanceof Response ? result : playgroundJson(result, success);

@@ -92,7 +92,9 @@ async function saveCollection(tx: WorkspaceTransaction, access: WorkspaceAccess,
       } else if (node.draft) {
         const id = randomUUID();
         const name = nextImportName(node.name, requestNames);
-        requests.push({ id, projectId, collectionId: parentId, ...requestData(name, node.draft), createdAt: orderedActivity(id, "saved request") });
+        const data = requestData(name, node.draft);
+        requests.push({ id, projectId, collectionId: parentId, ...data,
+          config: { ...data.config, inventory: { kind: "Postman" } }, createdAt: orderedActivity(id, "saved request") });
       }
     }
   }

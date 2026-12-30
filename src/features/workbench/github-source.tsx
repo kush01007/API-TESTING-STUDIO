@@ -8,9 +8,10 @@ import { SearchField } from "./controls";
 
 type Session = { connected: boolean; configured: boolean };
 type Tree = { paths: string[]; revision: string; limited: boolean };
-export function GithubSource({ workspaceId, projectId, load, busy, run, clear }: {
+export function GithubSource({ workspaceId, projectId, load, busy, run, clear, contract }: {
+  contract?: boolean;
   workspaceId: string; projectId: string; busy: boolean; run: (label: string, task: (signal: AbortSignal) => Promise<void>) => void;
-  load: (files: Source[], source: string, revision: string) => void; clear: () => void;
+  load: (files: Source[], source: string, revision: string, repository: { repository: string; branch: string; path: string }) => void; clear: () => void;
 }) {
   const [session, setSession] = useState<Session>();
   const [repositories, setRepositories] = useState<string[]>([]);
@@ -30,7 +31,7 @@ export function GithubSource({ workspaceId, projectId, load, busy, run, clear }:
   }, [workspaceId, projectId]);
   function reset() { setTree(undefined); setPaths([]); clear(); }
   function request<T>(action: string, signal: AbortSignal) {
-    return teamRequest<T>("source/github", "POST", { projectId, action, repository: repo, branch, directory, paths, revision: tree?.revision }, signal, workspaceId);
+    return teamRequest<T>("source/github", "POST", { projectId, action, repository: repo, branch, directory, paths, revision: tree?.revision, contract }, signal, workspaceId);
   }
   return <div className="dp-source-fields">
     <div className="dp-pane-toolbar">
@@ -71,10 +72,10 @@ export function GithubSource({ workspaceId, projectId, load, busy, run, clear }:
     {tree && <><p>Revision {tree.revision.slice(0, 12)} · {tree.paths.length} files{tree.limited && " · Select a directory to narrow the list"}</p>
       <div className="dp-source-list">{tree.paths.map((path) => <label key={path} className="dp-check">
         <input type="checkbox" checked={paths.includes(path)} disabled={busy || paths.length >= 40 && !paths.includes(path)}
-          onChange={(e) => setPaths(e.target.checked ? [...paths, path] : paths.filter((item) => item !== path))} />{path}</label>)}</div>
+          onChange={(e) => setPaths(e.target.checked ? contract ? [path] : [...paths, path] : paths.filter((item) => item !== path))} />{path}</label>)}</div>
       <Button disabled={busy || !paths.length} onClick={() => run("Fetching selected files…", async (signal) => {
         const result = await request<{ files: Source[]; revision: string }>("files", signal);
-        load(result.files, (repo + "@" + branch + "/" + directory).slice(0, 100), result.revision);
+        load(result.files, (repo + "@" + branch + "/" + directory).slice(0, 100), result.revision, { repository: repo, branch, path: paths[0] });
       })}>Preview selected files</Button></>}
   </div>;
 }

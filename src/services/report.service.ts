@@ -85,6 +85,7 @@ export async function loadReport(tx: WorkspaceTransaction, workspaceId: string, 
   const safe = reportSanitizer([rows.map(({ target }) => target), captures, project?.name]);
   const availability = (value: Record<string, unknown>, response: Record<string, unknown>) => {
     const capture = reportObject(response.capture);
+    if (value.privateLocal === true) return "Local response synchronization was off";
     if (value.omitted === true) return "Capture omitted by History limits";
     if (capture.withheld === true || capture.binary === true) return "Response body withheld";
     if (capture.complete === false || capture.truncated === true || response.truncated === true) return "Response capture incomplete";

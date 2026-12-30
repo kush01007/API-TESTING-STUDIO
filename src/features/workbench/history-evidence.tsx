@@ -21,7 +21,7 @@ export function HistoryEvidence({ run }: { run: HistoryDetail }) {
   const evidence = run.evidence;
   const outcome = evidence?.execution ?? evidence?.response;
   return <>
-    {evidence?.omitted && <p role="note" className="dp-help-line">The capture exceeded the retained evidence limit. Run metadata is available.</p>}
+    {evidence?.omitted && <p role="note" className="dp-help-line">{evidence.privateLocal ? "Local response synchronization was off." : "The capture exceeded the retained evidence limit."} Run metadata is available.</p>}
     {outcome && <HistoricalResponse result={outcome} />}
     {evidence?.request && !evidence.execution?.executed && <details>
       <summary>Redacted request</summary><CodeViewer json text={JSON.stringify(evidence.request, null, 2)} className="max-h-56" />

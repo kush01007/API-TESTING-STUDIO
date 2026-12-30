@@ -8,6 +8,7 @@ import { teamRequest } from "@/features/workspace/team-client";
 import { fingerprint, identity, reviewOf, suggestedCases, type Review, type SourceChange } from "@/features/workspace/source-review";
 import { RequestJsonEditor } from "./request-code-editor";
 import { AssistantAction } from "./assistant-entry";
+import { ContractButton } from "./contract-entry";
 import { SearchField, Blank } from "./controls";
 import { GithubSource } from "./github-source";
 import { SourceReview } from "./source-review";
@@ -53,7 +54,8 @@ export function SourceImport({ workspaceId, projectId, projects, readOnly, githu
   const [imported, setImported] = useState<Saved[]>([]);
   const control = useRef<AbortController>(null);
   useEffect(() => () => control.current?.abort(), []);
-  function reset() { setResult(undefined); setReviews({}); setChosen([]); setImported([]); setError(""); }
+  const [recorded, setRecorded] = useState<number>();
+  function reset() { setResult(undefined); setReviews({}); setChosen([]); setImported([]); setError(""); setRecorded(undefined); }
   function clear() { reset(); setFiles([]); setPreview(""); setSelected([]); setRevision(""); }
   function load(files: Source[], name: string, sha = "") {
     clear(); setFiles(files); setSource(name); setRevision(sha); setSelected(files.map(({ path }) => path)); setPreview(files[0]?.path ?? "");
@@ -156,6 +158,14 @@ export function SourceImport({ workspaceId, projectId, projects, readOnly, githu
           setImported(reply.items); refresh();
         })}>Import selected ({chosen.length})</Button>
       </div>
+      {result.changes.some((change) => change.request) && <div className="dp-pane-toolbar">
+        {target === projectId && <ContractButton />}
+        <Button disabled={disabled || recorded !== undefined} onClick={() => run("Recording source comparison…", async (signal) => {
+          const reply = await request<{ count: number }>({ action: "record", ...analysis, changes: result.changes }, signal);
+          setRecorded(reply.count); refresh();
+        })}>Record changes in Coverage</Button>
+        <span className="text-secondary">{recorded === undefined ? "Marks changed contracts for review. Missing routes may be outside this selection." : recorded + " requests updated for review."}</span>
+      </div>}
       {result.warnings.map((warning, i) => <p key={i} className="text-warning">{warning}</p>)}
       {result.changes.filter((change) => change.status === "Removed" || change.status === "Modified").map((change) => <Notice key={change.key}>
         {change.status === "Removed" ? "Missing from this selection" : change.status} · {change.key} · Previously imported as {change.request}{change.previous && " · " + change.previous.slice(0, 12)}{change.suites.length ? " · Review suites " + change.suites.join(", ") : ""}
